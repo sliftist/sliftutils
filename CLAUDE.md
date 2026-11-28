@@ -125,6 +125,26 @@ Use `css.button` to make a *non-button* feel like a button (hover background + p
 
 Prefer `hbox`/`vbox` for spacing between elements over margins.
 
+### Scrolling: `overflowAuto` goes on the list, and only the list
+
+The element with `overflowAuto` holds exactly one thing: the `.map(...)` over the list items. Nothing else is inside it: no header, no filter inputs, no buttons, no `InputLabel`, no status text, no now-playing bar. Those stay outside the scroller, so they are still on screen when the list is scrolled. Putting configuration UI inside the scroller is wrong every time, because scrolling the list scrolls the controls away.
+
+The shape is always: a `vbox` panel that is height-capped (`fillHeight`, `fillHeightFlex`, or a `maxHeight`), the fixed rows as its children, and the scroller as the last child with `fillHeightFlex` (or `minHeight(0)`) and `overflowAuto`, whose only children are the mapped items:
+
+```tsx
+<div className={css.vbox(10).fillWidth.fillHeight}>
+    <div className={css.hbox(10).wrap.fillWidth}>
+        <InputLabelURL label="filter" hot persisted={filterURL} />
+        <button>add</button>
+    </div>
+    <div className={css.hbox(10).wrap.alignStart.fillWidth.fillHeight.overflowAuto}>
+        {items.map(item => <Card item={item} />)}
+    </div>
+</div>
+```
+
+A page or panel wrapper never gets `overflowAuto` just because something in it might be tall: find the list and put the scroll there. The mechanical check: if anything inside an `overflowAuto` element is not an item of the list being mapped, it is done wrong.
+
 ### Animations
 
 Keyframes go in a `<style>` tag:
