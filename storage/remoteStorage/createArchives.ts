@@ -14,6 +14,7 @@ import {
 import { ArchivesUrl } from "./ArchivesUrl";
 import { SocketFunction } from "socket-function/SocketFunction";
 import { ArchivesRemote, parseStorageUrl, authenticateStorage } from "./ArchivesRemote";
+import { unwrapThrottled } from "./ArchivesThrottled";
 import { ServerBucketInfo, ActiveBucketInfo } from "./storageServerState";
 import { RemoteStorageController, STORAGE_NOT_AUTHENTICATED } from "./storageController";
 import { SourceWrapper } from "./sourceWrapper";
@@ -349,8 +350,9 @@ export class ArchivesChain implements IArchives {
         for (let source of state.sources) {
             // A source whose window has passed is never read or written again, so its access state is irrelevant - and asking a dead intermediate would just hang or throw. Future windows DO matter: access should be granted before their window starts.
             if (source.config.validWindow[1] <= Date.now()) continue;
-            if (source.api instanceof ArchivesRemote) {
-                let waiting = await source.api.waitingForAccess();
+            let remote = source.api && unwrapThrottled(source.api);
+            if (remote instanceof ArchivesRemote) {
+                let waiting = await remote.waitingForAccess();
                 if (waiting) return waiting;
             }
         }

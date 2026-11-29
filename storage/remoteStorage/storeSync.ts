@@ -8,6 +8,7 @@ import {
 } from "../IArchives";
 import { copyArchiveFile } from "../archiveHelpers";
 import { ArchivesBackblaze } from "../backblaze";
+import { unwrapThrottled } from "./ArchivesThrottled";
 import { ROUTING_FILE, getRoute, routeContains, parseRoutingData, getConfigVersion } from "./remoteConfig";
 import type { BlobStore, IndexEntry } from "./blobStore";
 import { getHistoryFactor, HISTORY_MIN_BYTES } from "./blobStore";
@@ -769,7 +770,7 @@ export class StoreSync {
                 let sourceEntry = this.store.sources[i];
                 if (!windowsAcceptWrites(sourceEntry.validWindows)) continue;
                 let source = sourceEntry.source;
-                if (!(source instanceof ArchivesBackblaze)) continue;
+                if (!(unwrapThrottled(source) instanceof ArchivesBackblaze)) continue;
                 void source.del(key).catch((e: Error) => {
                     console.error(`Removing expired tombstone ${key} from ${source.getDebugName()} failed: ${e.stack ?? e}`);
                 });

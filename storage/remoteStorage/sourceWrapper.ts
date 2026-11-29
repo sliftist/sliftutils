@@ -3,10 +3,11 @@ import { formatDateTimeDetailed } from "socket-function/src/formatting/format";
 import { delay } from "socket-function/src/batching";
 import { getSecret } from "../../misc/getSecret";
 import { IArchives, SourceConfig, RemoteConfig } from "../IArchives";
-import { ROUTING_FILE, getBucketBaseUrl, parseHostedUrl, parseBackblazeUrl, parseRoutingData } from "./remoteConfig";
+import { ROUTING_FILE, getBucketBaseUrl, parseHostedUrl, parseRoutingData } from "./remoteConfig";
 import { ArchivesRemote } from "./ArchivesRemote";
 import { ArchivesUrl } from "./ArchivesUrl";
-import { ArchivesBackblaze } from "../backblaze";
+import { createApiArchives } from "./storeSources";
+import { unwrapThrottled } from "./ArchivesThrottled";
 import { showCertTrustModal } from "./certTrustModal";
 
 export const RETRY_START_DELAY = 2 * 1000;
@@ -64,7 +65,7 @@ export class SourceWrapper {
         }
         if (config.type === "backblaze") {
             if (await hasBackblazeCreds()) {
-                wrapper.api = new ArchivesBackblaze({ bucketName: parseBackblazeUrl(config.url).bucketName, public: config.public, immutable: config.immutable, allowedOrigins: config.allowedOrigins });
+                wrapper.api = createApiArchives(config);
             } else if (isNode()) {
                 wrapper.writeBlocked = `No backblaze credentials for ${config.url}. Provide backblaze.json.applicationKeyId and backblaze.json.applicationKey via getSecret to enable API access.`;
             } else {
@@ -76,8 +77,11 @@ export class SourceWrapper {
             return wrapper;
         }
         // A bucket hosted by our own process is reached the same way as any other: over the API, to our own port
-        wrapper.remote = new ArchivesRemote({ url: config.url, waitForAccess: false, sourceConfig: config });
-        wrapper.api = wrapper.remote;
+        wrapper.api = createApiArchives(config);
+        let remote = unwrapThrottled(wrapper.api);
+        if (remote instanceof ArchivesRemote) {
+            wrapper.remote = remote;
+        }
         if (config.public !== false) {
             wrapper.url = new ArchivesUrl(getBucketBaseUrl(config.url));
         }
@@ -274,7 +278,7 @@ export class SourceWrapper {
         if (!this.writeBlocked || this.api || this.disposed) return;
         if (this.config.type !== "backblaze") return;
         if (!await hasBackblazeCreds()) return;
-        this.api = new ArchivesBackblaze({ bucketName: parseBackblazeUrl(this.config.url).bucketName, public: this.config.public, immutable: this.config.immutable, allowedOrigins: this.config.allowedOrigins });
+        this.api = createApiArchives(this.config);
         console.log(`Backblaze credentials are now available for ${this.getDebugName()}, unblocking writes (was blocked: ${this.writeBlocked})`);
         this.writeBlocked = undefined;
     }
