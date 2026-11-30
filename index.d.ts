@@ -41,7 +41,15 @@ declare module "sliftutils/misc/environment" {
 }
 
 declare module "sliftutils/misc/fs" {
+    /// <reference types="node" />
+    /// <reference types="node" />
     export declare function getAllFiles(folder: string): AsyncIterableIterator<string>;
+    export declare function writeFileAtomic(config: {
+        filePath: string;
+        data: Buffer | string;
+        tempFolder?: string;
+        mtime?: number;
+    }): Promise<void>;
 
 }
 
@@ -935,6 +943,7 @@ declare module "sliftutils/storage/ArchivesDisk" {
         constructor(folder: string);
         private filesDir;
         private uploadsDir;
+        private tempDir;
         private handles;
         private largeUploads;
         private nextLargeUploadId;
@@ -4032,6 +4041,7 @@ declare module "sliftutils/storage/remoteStorage/chainStartup" {
         refreshActiveConfig(): Promise<void>;
         private fetchLatestConfig;
         private checkForNewConfig;
+        private lastOlderConfigCorrection;
         private adoptNewConfig;
         private lastAvailabilityRecheck;
         private availabilityRecheckInFlight;
@@ -4088,13 +4098,6 @@ declare module "sliftutils/storage/remoteStorage/chainStartup" {
         failures: string[];
         total: number;
     }>;
-    /**
-     * The periodic re-write of the chain's in-code config: failures retried on the short interval - a
-     * store without the config rejects every write aimed at it, so this not landing is a big deal,
-     * logged on every attempt - and even success repeated hourly, in case a store lost it. The failure
-     * this exists for: a server whose trust was only granted AFTER startup, so the startup write was
-     * rejected and nothing else would ever retry it.
-     */
     export declare class RoutingRewriteLoop {
         private config;
         constructor(config: {

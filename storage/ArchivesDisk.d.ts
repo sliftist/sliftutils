@@ -6,6 +6,7 @@ export declare class ArchivesDisk implements IArchives {
     constructor(folder: string);
     private filesDir;
     private uploadsDir;
+    private tempDir;
     private handles;
     private largeUploads;
     private nextLargeUploadId;
