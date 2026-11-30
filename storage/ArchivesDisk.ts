@@ -6,6 +6,7 @@ import { sort, binarySearchBasic } from "socket-function/src/misc";
 import { formatDateTimeDetailed } from "socket-function/src/formatting/format";
 import { IArchives, ArchiveFileInfo, ArchivesConfig, ChangesAfterConfig, DelConfig, FindConfig, GetConfig, GetInfoConfig, MoveFileConfig, SetConfig, SetLargeFileConfig, assertValidLastModified } from "./IArchives";
 import { filterChanges } from "./remoteStorage/remoteConfig";
+import { writeFileAtomic } from "../misc/fs";
 
 // The base file-system IArchives: storage is one-to-one with the file system, every key is exactly one real file under <folder>/files, so the file system itself is the index. File handles are cached and reused, and closed once idle (see FileHandleCache). All operations on a file run in serial, so they can't collide with each other or with handle closing. Used as the disk synchronization source of BlobStore (see remoteStorage/blobStore.ts).
 
@@ -102,12 +103,24 @@ class FileHandleCache {
     }
 }
 
+const handleCaches = new Map<string, FileHandleCache>();
+function getHandleCache(folder: string): FileHandleCache {
+    let key = path.resolve(folder);
+    let cache = handleCaches.get(key);
+    if (!cache) {
+        cache = new FileHandleCache();
+        handleCaches.set(key, cache);
+    }
+    return cache;
+}
+
 export class ArchivesDisk implements IArchives {
     constructor(private folder: string) { }
 
     private filesDir = path.join(this.folder, "files");
     private uploadsDir = path.join(this.folder, "uploads");
-    private handles = new FileHandleCache();
+    private tempDir = path.join(this.folder, "tmp");
+    private handles = getHandleCache(this.folder);
     private largeUploads = new Map<string, { tmpPath: string }>();
     private nextLargeUploadId = 1;
 
@@ -167,13 +180,8 @@ export class ArchivesDisk implements IArchives {
                 // An older write never overwrites a newer one (see IArchives.set). Both sides rounded: sub-millisecond mtime digits are storage artifacts, not ordering (see get2)
                 if (existing && Math.round(lastModified) < Math.round(existing.mtimeMs)) return;
             }
-            await fs.promises.mkdir(path.dirname(filePath), { recursive: true });
-            let handle = await this.handles.getHandle(filePath, fs.constants.O_RDWR | fs.constants.O_CREAT);
-            await handle.truncate(0);
-            await handle.write(data, 0, data.length, 0);
-            if (lastModified) {
-                await handle.utimes(new Date(lastModified), new Date(lastModified));
-            }
+            await this.handles.closeNow(filePath);
+            await writeFileAtomic({ filePath, data, tempFolder: this.tempDir, mtime: lastModified });
         });
         return key;
     }
@@ -232,7 +240,21 @@ export class ArchivesDisk implements IArchives {
                 if (e.code === "ENOENT") return undefined;
                 throw e;
             }
-            let stats = await handle.stat();
+            let [stats, pathStats] = await Promise.all([handle.stat(), statOrUndefined(filePath)]);
+            if (!pathStats) {
+                await this.handles.closeNow(filePath);
+                return undefined;
+            }
+            if (pathStats.ino !== stats.ino) {
+                await this.handles.closeNow(filePath);
+                try {
+                    handle = await this.handles.getHandle(filePath, fs.constants.O_RDWR);
+                } catch (e: any) {
+                    if (e.code === "ENOENT") return undefined;
+                    throw e;
+                }
+                stats = await handle.stat();
+            }
             let size = stats.size;
             // A size-0 file is a tombstone (an empty file IS a missing file) - absent, unless the caller asked for tombstones. Ranged reads of a REAL file can still legitimately return no bytes (range past EOF, below).
             if (!size && !config?.includeTombstones) return undefined;

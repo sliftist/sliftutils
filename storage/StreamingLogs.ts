@@ -2,6 +2,7 @@ import fs from "fs";
 import path from "path";
 import { sort } from "socket-function/src/misc";
 import { LZ4 } from "socket-function/src/lz4/LZ4";
+import { writeFileAtomic } from "../misc/fs";
 
 // Generic append-only JSON-lines logging over a folder. Every process streams to its OWN file (named by pid + process start time + thread id, which together identify a process incarnation), rotating to a new file at a size limit and LZ4-compressing the finished one. Every process using the folder also MAINTAINS it on a randomized interval: dead processes' files are compressed for them, duplicate compressions are resolved, and the oldest files are deleted once the folder outgrows its byte budget. Instantiate one per folder and call log().
 
@@ -248,12 +249,8 @@ export class StreamingLogs {
         let compressed = LZ4.compress(raw);
         let id = Math.random().toString(36).slice(2, 10);
         let finalName = `${parsed.originKey}_to${Math.round(Date.now())}_count${entryCount}_id${id}${COMPRESSED_EXT}`;
-        let tempDir = path.join(this.config.folder, ".tmp");
-        await fs.promises.mkdir(tempDir, { recursive: true });
-        let tempPath = path.join(tempDir, finalName);
         let finalPath = path.join(this.config.folder, finalName);
-        await fs.promises.writeFile(tempPath, compressed);
-        await fs.promises.rename(tempPath, finalPath);
+        await writeFileAtomic({ filePath: finalPath, data: compressed });
         // Paranoia before deleting the only other copy
         await fs.promises.stat(finalPath);
         await fs.promises.unlink(filePath);

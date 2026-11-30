@@ -10,6 +10,7 @@ import { onServerRoutingChanged, trackChainConfig } from "./storageClientControl
 
 const CONFIG_POLL_INTERVAL = 5 * 60 * 1000;
 const AVAILABILITY_RECHECK_THROTTLE = 5 * 1000;
+const OLDER_CONFIG_CORRECTION_THROTTLE = 60 * 1000;
 // The routing config write is retried on this cadence while it is failing. A store that never received the config rejects every write aimed at it, so this not landing is a big deal - each failed attempt is logged.
 export const CONFIG_WRITE_RETRY_INTERVAL = 5 * 60 * 1000;
 // ...and even after success it is re-written on this cadence, in case a store lost it or a server appeared late
@@ -174,12 +175,12 @@ export class ChainStateManager {
         return this.configRefreshInFlight;
     }
 
-    private async fetchLatestConfig(state: ChainState): Promise<RemoteConfig | undefined> {
+    private async fetchLatestConfig(state: ChainState): Promise<{ config: RemoteConfig; from: string } | undefined> {
         let errors: string[] = [];
         for (let source of state.sources) {
             try {
                 let latest = await source.readRoutingConfig();
-                if (latest) return normalizeRemoteConfig(latest);
+                if (latest) return { config: normalizeRemoteConfig(latest), from: source.config.url };
             } catch (e) {
                 errors.push(`${source.config.url}: ${(e as Error).stack ?? e}`);
             }
@@ -200,11 +201,28 @@ export class ChainStateManager {
         }
         let latest = await this.fetchLatestConfig(state);
         if (!latest) return;
-        await this.adoptNewConfig(state, latest);
+        await this.adoptNewConfig(state, latest.config, latest.from);
     }
 
-    private async adoptNewConfig(state: ChainState, latest: RemoteConfig): Promise<void> {
+    private lastOlderConfigCorrection = 0;
+    private async adoptNewConfig(state: ChainState, latest: RemoteConfig, from: string): Promise<void> {
         if (JSON.stringify(latest) === JSON.stringify(state.config)) return;
+        let ourVersion = getConfigVersion(state.config);
+        let theirVersion = getConfigVersion(latest);
+        if (theirVersion <= ourVersion) {
+            if (Date.now() - this.lastOlderConfigCorrection < OLDER_CONFIG_CORRECTION_THROTTLE) return;
+            this.lastOlderConfigCorrection = Date.now();
+            if (theirVersion === ourVersion) {
+                console.warn(`Not adopting the routing config from ${from} for ${this.config.debugName()}: it has our version ${ourVersion} but different content, and a config only replaces ours with a higher version. Ours: ${JSON.stringify(state.config)}, theirs: ${JSON.stringify(latest)}`);
+                return;
+            }
+            console.warn(`Not adopting the routing config from ${from} for ${this.config.debugName()}: its version ${theirVersion} is older than ours ${ourVersion}. Writing ours to every store. Ours: ${JSON.stringify(state.config)}, theirs: ${JSON.stringify(latest)}`);
+            let { failures, total } = await writeRoutingToAllStores({ configured: state.config, sources: state.sources, debugName: this.config.debugName() });
+            if (failures.length) {
+                console.error(`Writing our newer routing config (version ${ourVersion}) for ${this.config.debugName()} failed on ${failures.length} of ${total} stores: ${failures.join(" | ")}`);
+            }
+            return;
+        }
         let received = formatDateTimeDetailed(Date.now());
         let onlyIntermediatesChanged = JSON.stringify(resolveIntermediateSources(latest)) === JSON.stringify(resolveIntermediateSources(state.config));
         if (onlyIntermediatesChanged) {
@@ -268,14 +286,15 @@ export class ChainStateManager {
         console.log(`Every storage source failed for ${this.config.debugName()}; re-contacting all ${state.sources.length} sources (routing re-read + connection re-attempt)`);
         let results = await Promise.all(state.sources.map(async source => {
             try {
-                return await source.readRoutingConfig();
+                let config = await source.readRoutingConfig();
+                return config && { config: normalizeRemoteConfig(config), from: source.config.url } || undefined;
             } catch {
                 return undefined;
             }
         }));
         let latest = results.find(x => x);
         if (!latest) return;
-        await this.adoptNewConfig(state, latest);
+        await this.adoptNewConfig(state, latest.config, latest.from);
     }
 
     public dispose(): void {
@@ -423,13 +442,6 @@ export async function writeRoutingToAllStores(config: { configured: RemoteConfig
     return { failures, total: targets.length };
 }
 
-/**
- * The periodic re-write of the chain's in-code config: failures retried on the short interval - a
- * store without the config rejects every write aimed at it, so this not landing is a big deal,
- * logged on every attempt - and even success repeated hourly, in case a store lost it. The failure
- * this exists for: a server whose trust was only granted AFTER startup, so the startup write was
- * rejected and nothing else would ever retry it.
- */
 export class RoutingRewriteLoop {
     constructor(private config: {
         configured: RemoteConfig;
@@ -476,19 +488,10 @@ export class RoutingRewriteLoop {
             this.schedule(CONFIG_WRITE_RETRY_INTERVAL);
             return;
         }
-        // The bucket adopted a NEWER config than our in-code one, so ours is stale and every store would (rightly) refuse it
-        if (getConfigVersion(state.config) > getConfigVersion(configured)) {
-            this.schedule(CONFIG_WRITE_REFRESH_INTERVAL);
-            return;
-        }
-        // Same version but different content: startup already decided the stored one wins until the version is bumped (see chooseStartupConfig), and re-writing ours would flip the bucket back and forth between the two
-        if (getConfigVersion(state.config) === getConfigVersion(configured) && JSON.stringify(state.config) !== JSON.stringify(configured)) {
-            this.schedule(CONFIG_WRITE_REFRESH_INTERVAL);
-            return;
-        }
-        let { failures, total } = await writeRoutingToAllStores({ configured, sources: state.sources, debugName: this.config.debugName() });
+        let newest = getConfigVersion(state.config) >= getConfigVersion(configured) && state.config || configured;
+        let { failures, total } = await writeRoutingToAllStores({ configured: newest, sources: state.sources, debugName: this.config.debugName() });
         if (failures.length) {
-            console.error(`The periodic routing config write for ${this.config.debugName()} (version ${getConfigVersion(configured)}) failed on ${failures.length} of ${total} stores - retrying in ${CONFIG_WRITE_RETRY_INTERVAL / 1000}s: ${failures.join(" | ")}`);
+            console.error(`The periodic routing config write for ${this.config.debugName()} (version ${getConfigVersion(newest)}) failed on ${failures.length} of ${total} stores - retrying in ${CONFIG_WRITE_RETRY_INTERVAL / 1000}s: ${failures.join(" | ")}`);
             this.schedule(CONFIG_WRITE_RETRY_INTERVAL);
             return;
         }

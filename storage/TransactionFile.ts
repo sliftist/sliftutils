@@ -1,6 +1,7 @@
 import fs from "fs";
 import path from "path";
 import { lazy } from "socket-function/src/caching";
+import { writeFileAtomic } from "../misc/fs";
 
 // A persistent Map that knows about time and about deletions. Every value carries the time it was written, so a write that arrives out of order is simply not applied - the map cannot be made to go backwards. A deleted key keeps its time too, as a tombstone in a second map, so "was this deleted, and when" is as cheap to ask as "does this exist", and expiring old tombstones is a walk of the tombstones alone rather than of everything.
 //
@@ -254,11 +255,9 @@ export class TransactionFile<T> {
         // Cleared with the snapshot: every pending record is already reflected in the maps, so the snapshot contains it. Anything appended from here on is NOT in the snapshot, and lands in the new log after the rename.
         this.pending = [];
         let startedWith = this.logRecords;
-        let tempPath = `${this.filePath}.compacting`;
         await this.directory();
-        await fs.promises.writeFile(tempPath, records.length && `${records.join("\n")}\n` || "");
         // Replaces the old log in one step, so a crash leaves either the whole old log or the whole new one
-        await fs.promises.rename(tempPath, this.filePath);
+        await writeFileAtomic({ filePath: this.filePath, data: records.length && `${records.join("\n")}\n` || "" });
         this.logRecords = records.length + this.pending.length;
         console.log(`Rewrote ${this.filePath}: ${startedWith} log records for ${this.values.size} values and ${this.deleted.size} tombstones`);
         await this.appendPending();
