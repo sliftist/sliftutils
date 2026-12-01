@@ -2,6 +2,29 @@ import path from "path";
 import { bundle } from "./bundler";
 import fs from "fs";
 
+function normalizePath(value: string): string {
+    return value.replace(/\\/g, "/");
+}
+
+function reachableModules(config: { entryPath: string; loaded: NodeJS.Module[] }): NodeJS.Module[] {
+    let byPath = new Map(config.loaded.map(x => [normalizePath(x.filename), x]));
+    let reached = new Set<NodeJS.Module>();
+    let pending = [normalizePath(config.entryPath)];
+    while (pending.length > 0) {
+        let next = byPath.get(pending.pop() || "");
+        if (!next || reached.has(next)) continue;
+        reached.add(next);
+        let requires = (next as NodeJS.Module & { requires?: Record<string, string> }).requires || {};
+        for (let resolved of Object.values(requires)) {
+            pending.push(normalizePath(resolved));
+        }
+    }
+    if (reached.size === 0) {
+        throw new Error(`Expected the entry ${config.entryPath} to be among the ${config.loaded.length} loaded modules, but it was not, so there is nothing to bundle`);
+    }
+    return config.loaded.filter(x => reached.has(x));
+}
+
 async function main() {
     // NOTE: Using yargs added ~0.5s to the time to run this, and considering we run in ~1s... that's just too much 
     let entryPoint = process.argv[2];
@@ -16,24 +39,15 @@ async function main() {
     process.env.NODE_ENV = process.env.NODE_ENV || "production";
     require(entryPoint);
 
-    // Warm pass: this process only exists to compile the entry's whole graph
-    // (and this bundler's own modules, compiled at our startup) into typenode's
-    // on-disk cache, then exit. The caller runs a SECOND, fresh process for the
-    // real bundle — that process reads everything from the warm cache and so
-    // never has typenode lazy-load the TypeScript compiler. Without this, a
-    // cold-cache build (e.g. a fresh CI/server checkout, or an entry whose files
-    // no other entry imports) leaves `typescript` in require.cache and the
-    // bundler serializes the entire 9 MB+ compiler into the output bundle.
-    if (process.argv[4] === "--warm") {
-        return;
-    }
-
     let name = path.basename(entryPoint);
     if (name.endsWith(".ts") || name.endsWith(".tsx")) {
         name = name.split(".").slice(0, -1).join(".");
     }
 
-    let modules = Object.values(require.cache).filter(x => x?.id !== module.id);
+    let loaded = Object.values(require.cache).filter((x): x is NodeJS.Module => !!x && x.id !== module.id);
+    let modules = reachableModules({ entryPath: require.resolve(entryPoint), loaded });
+    let left = loaded.filter(x => !modules.includes(x)).map(x => normalizePath(x.filename));
+    console.log(`Bundling ${modules.length} modules reachable from ${entryPoint}; left out ${left.length} loaded only by the build itself${left.some(x => x.includes("/typescript/")) && " (the TypeScript compiler among them)" || ""}`);
 
     let bundled = await bundle({
         modules,
