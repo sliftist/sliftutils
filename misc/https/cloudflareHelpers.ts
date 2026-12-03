@@ -24,7 +24,6 @@ function getAuthHeaders(creds: CloudflareCreds): { [header: string]: string } {
     if (creds.email) {
         return {
             "X-Auth-Email": creds.email,
-            "X-Auth-User-Service-Key": creds.key,
             "X-Auth-Key": creds.key,
         };
     }
