@@ -235,6 +235,7 @@ declare module "sliftutils/misc/https/hostServer" {
         setDNSRecord?: boolean;
         publicIp?: string;
         allowHostnames?: string[];
+        extraDomains?: string[];
         /** LAN-only: do NOT forward the port (no UPnP/NAT mapping), for a server reachable only on the local network. */
         internal?: boolean;
         /** Serve a TLS cert signed by this machine's CA instead of obtaining a real (ACME) one. See getFreshHTTPSCert. */
@@ -4079,6 +4080,7 @@ declare module "sliftutils/storage/remoteStorage/chainStartup" {
         active: RemoteConfig;
         needsWrite: boolean;
         existing: RemoteConfig | undefined;
+        stale: SourceProbe[];
     };
     /**
      * Writes the given routing config to every configured store, one write per url+name: the write
