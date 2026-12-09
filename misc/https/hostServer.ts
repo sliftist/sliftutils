@@ -34,6 +34,7 @@ export type HostServerConfig = {
     setDNSRecord?: boolean;
     publicIp?: string;
     allowHostnames?: string[];
+    extraDomains?: string[];
     /** LAN-only: do NOT forward the port (no UPnP/NAT mapping), for a server reachable only on the local network. */
     internal?: boolean;
     /** Serve a TLS cert signed by this machine's CA instead of obtaining a real (ACME) one. See getFreshHTTPSCert. */
@@ -76,6 +77,25 @@ export async function hostServer(config: HostServerConfig): Promise<string> {
         }
     });
 
+    let serveDomainCert = (callback: (value: { key: string; cert: string }) => void) => {
+        callback(keyCert);
+        certListeners.push(callback);
+    };
+    let SNICerts: Record<string, (callback: (value: { key: string | Buffer; cert: string | Buffer }) => void) => void> = {
+        [domain]: serveDomainCert,
+        [getOwnMachineId(rootDomain) + "." + rootDomain]: async callback => {
+            let threadCert = await getThreadKeyCert(rootDomain);
+            callback({
+                key: threadCert.key,
+                cert: threadCert.cert,
+            });
+        },
+        ["127-0-0-1." + rootDomain]: serveDomainCert,
+    };
+    for (let extraDomain of config.extraDomains || []) {
+        SNICerts[extraDomain] = serveDomainCert;
+    }
+
     // With portFallback, a busy port is not an error: the underlying server scans for a free port instead (useAvailablePortIfPortInUse), and the nodeId tells us which port we actually got
     let nodeId = await SocketFunction.mount({
         public: true,
@@ -84,23 +104,7 @@ export async function hostServer(config: HostServerConfig): Promise<string> {
         port,
         useAvailablePortIfPortInUse: !!config.portFallback,
         ...getThreadKeyCert(rootDomain),
-        SNICerts: {
-            [domain]: callback => {
-                callback(keyCert);
-                certListeners.push(callback);
-            },
-            [getOwnMachineId(rootDomain) + "." + rootDomain]: async callback => {
-                let threadCert = await getThreadKeyCert(rootDomain);
-                callback({
-                    key: threadCert.key,
-                    cert: threadCert.cert,
-                });
-            },
-            ["127-0-0-1." + rootDomain]: async callback => {
-                callback(keyCert);
-                certListeners.push(callback);
-            },
-        },
+        SNICerts,
         allowHostnames: config.allowHostnames,
     });
     let servingPort = getNodeIdLocation(nodeId)?.port || port;

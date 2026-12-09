@@ -6,6 +6,7 @@ export type HostServerConfig = {
     setDNSRecord?: boolean;
     publicIp?: string;
     allowHostnames?: string[];
+    extraDomains?: string[];
     /** LAN-only: do NOT forward the port (no UPnP/NAT mapping), for a server reachable only on the local network. */
     internal?: boolean;
     /** Serve a TLS cert signed by this machine's CA instead of obtaining a real (ACME) one. See getFreshHTTPSCert. */
