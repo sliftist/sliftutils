@@ -78,6 +78,7 @@ export declare function chooseStartupConfig(config: {
     active: RemoteConfig;
     needsWrite: boolean;
     existing: RemoteConfig | undefined;
+    stale: SourceProbe[];
 };
 /**
  * Writes the given routing config to every configured store, one write per url+name: the write

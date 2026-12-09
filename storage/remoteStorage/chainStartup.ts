@@ -95,9 +95,19 @@ export class ChainStateManager {
         let readOnly = this.isReadOnly(this.configured);
         let probes = await probeSources(configs, readOnly);
         try {
-            let { active, needsWrite, existing } = chooseStartupConfig({ configured: this.configured, probes, debugName: this.config.debugName() });
+            let { active, needsWrite, existing, stale } = chooseStartupConfig({ configured: this.configured, probes, debugName: this.config.debugName() });
             let sources = await this.buildSources(active);
             let configWriteFailed = false;
+            if (stale.length) {
+                let staleUrls = new Set(stale.map(x => x.sourceConfig.url));
+                let staleSources = sources.filter(x => staleUrls.has(x.config.url));
+                console.warn(`At startup, ${stale.length} source(s) of ${this.config.debugName()} have an older routing config than the newest one found (version ${getConfigVersion(active)}): ${stale.map(x => `${x.sourceConfig.url} (${x.existing && `version ${getConfigVersion(x.existing)}` || "none"})`).join(", ")}. Writing the newest to their ${staleSources.length} store(s).`);
+                let { failures, total } = await writeRoutingToAllStores({ configured: active, sources: staleSources, debugName: this.config.debugName() });
+                configWriteFailed = failures.length > 0;
+                if (failures.length) {
+                    console.error(`Correcting the out-of-date routing config of ${this.config.debugName()} (version ${getConfigVersion(active)}) failed on ${failures.length} of ${total} stores. Retrying in ${CONFIG_WRITE_RETRY_INTERVAL / 1000}s. Failures: ${failures.join(" | ")}`);
+                }
+            }
             if (needsWrite) {
                 console.log(`Storage routing config for ${this.config.debugName()} is out of date (stored version ${existing && getConfigVersion(existing) || "none"}, ours ${getConfigVersion(this.configured)})`);
                 let { failures, total } = await writeRoutingToAllStores({ configured: this.configured, sources, debugName: this.config.debugName() });
@@ -358,44 +368,29 @@ export function disposeProbes(probes: SourceProbe[]): void {
  * Throws when no source answered at all: with nothing stored and nobody to write to, there is no
  * config to run.
  */
-export function chooseStartupConfig(config: { configured: RemoteConfig; probes: SourceProbe[]; debugName: string }): { active: RemoteConfig; needsWrite: boolean; existing: RemoteConfig | undefined } {
+export function chooseStartupConfig(config: { configured: RemoteConfig; probes: SourceProbe[]; debugName: string }): { active: RemoteConfig; needsWrite: boolean; existing: RemoteConfig | undefined; stale: SourceProbe[] } {
     let { configured, probes, debugName } = config;
-    let found = probes.find(x => x.responded);
-    if (!found) {
+    let responded = probes.filter(x => x.responded);
+    if (!responded.length) {
         throw new Error(`Storage initialization failed - no source answered. For ${debugName}: ${probes.map(x => x.error).join(" | ")}`);
     }
-    let existing = found.existing;
-    let active = configured;
-    let needsWrite = true;
-    if (existing && getConfigVersion(existing) >= getConfigVersion(configured)) {
-        if (getConfigVersion(existing) === getConfigVersion(configured) && JSON.stringify(existing) !== JSON.stringify(configured)) {
-            console.error(`Archives configuration updated without updating the version, for ${found.sourceConfig.url}. Updates will be ignored until you increase the version. Using: ${JSON.stringify(existing)}, ignoring: ${JSON.stringify(configured)}`);
-        }
-        active = existing;
-        needsWrite = false;
-    }
-    if (needsWrite) {
-        let best: RemoteConfig | undefined;
-        let conflictUrl: string | undefined;
-        for (let probe of probes) {
-            let stored = probe.existing;
-            if (!stored) continue;
-            if (!best || getConfigVersion(stored) > getConfigVersion(best)) {
-                best = stored;
-            }
-            if (getConfigVersion(stored) === getConfigVersion(configured) && JSON.stringify(stored) !== JSON.stringify(configured)) {
-                conflictUrl = probe.sourceConfig.url;
-            }
-        }
-        if (best && getConfigVersion(best) >= getConfigVersion(configured)) {
-            if (conflictUrl && getConfigVersion(best) === getConfigVersion(configured)) {
-                console.error(`Archives configuration updated without updating the version, for ${conflictUrl}. Updates will be ignored until you increase the version. Using: ${JSON.stringify(best)}, ignoring: ${JSON.stringify(configured)}`);
-            }
-            active = best;
-            needsWrite = false;
+    let best: SourceProbe | undefined;
+    for (let probe of responded) {
+        if (!probe.existing) continue;
+        if (!best?.existing || getConfigVersion(probe.existing) > getConfigVersion(best.existing)) {
+            best = probe;
         }
     }
-    return { active, needsWrite, existing };
+    let existing = best?.existing;
+    if (!best || !existing || getConfigVersion(existing) < getConfigVersion(configured)) {
+        return { active: configured, needsWrite: true, existing, stale: [] };
+    }
+    if (getConfigVersion(existing) === getConfigVersion(configured) && JSON.stringify(existing) !== JSON.stringify(configured)) {
+        console.error(`Archives configuration updated without updating the version, for ${best.sourceConfig.url}. Updates will be ignored until you increase the version. Using: ${JSON.stringify(existing)}, ignoring: ${JSON.stringify(configured)}`);
+    }
+    let activeVersion = getConfigVersion(existing);
+    let stale = responded.filter(x => !x.existing || getConfigVersion(x.existing) < activeVersion);
+    return { active: existing, needsWrite: false, existing, stale };
 }
 
 /**
