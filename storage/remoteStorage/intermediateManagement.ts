@@ -134,6 +134,7 @@ export function reinjectIntermediates(current: RemoteConfig | undefined, incomin
 
 // Per bucket, not global: a switchover has to write every bucket's windows at once, and a shared throttle would let only one bucket through per interval
 const lastOwnConfigWrite = new Map<string, number>();
+let loggedTakeoverEnded = false;
 
 async function writeOwnRoutingConfig(config: { account: string; bucketName: string; storeName: string; current: RemoteConfig; updated: RemoteConfig; reason: string }): Promise<void> {
     let { account, bucketName, current, updated, reason } = config;
@@ -178,7 +179,13 @@ async function propagateRoutingConfig(config: { account: string; bucketName: str
 /** Keeps every active bucket's switchover windows current: gives our alternate port its window while a takeover is in flight, and takes expired ones back out. */
 async function maintainIntermediates(): Promise<void> {
     let { domain, port } = getStorageServerConfig();
-    let takeover = getTakeoverIntermediate();
+    let now = Date.now();
+    let anyTakeover = getTakeoverIntermediate();
+    let takeover = anyTakeover && now < anyTakeover.end && anyTakeover || undefined;
+    if (anyTakeover && !takeover && !loggedTakeoverEnded) {
+        loggedTakeoverEnded = true;
+        console.log(`Our deploy takeover window (alternate port ${anyTakeover.altPort}, ${formatDateTimeDetailed(anyTakeover.start)} to ${formatDateTimeDetailed(anyTakeover.end)}) ended at ${formatDateTimeDetailed(anyTakeover.end)}, now ${formatDateTimeDetailed(now)}: no longer injecting it, only expiring it`);
+    }
     let written: string[] = [];
     let alreadyCorrect: string[] = [];
     let notOurs: string[] = [];
@@ -193,7 +200,7 @@ async function maintainIntermediates(): Promise<void> {
             console.error(`Skipping switchover maintenance for bucket ${key}: its routing config could not be parsed`);
             continue;
         }
-        let expired = expireIntermediateSources(routing, Date.now());
+        let expired = expireIntermediateSources(routing, now);
         if (JSON.stringify(expired) !== JSON.stringify(routing)) {
             await writeOwnRoutingConfig({ account, bucketName, storeName: newest.name, current: routing, updated: expired, reason: `switchover windows expired more than ${INTERMEDIATE_EXPIRE_GRACE / 1000}s ago` });
             written.push(key);
