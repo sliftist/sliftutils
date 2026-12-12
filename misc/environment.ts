@@ -37,3 +37,6 @@ export function isInBuild() {
 export function isInBrowser() {
     return typeof document !== "undefined";
 }
+export function isBrowserMainThread() {
+    return typeof window !== "undefined" && typeof document !== "undefined";
+}

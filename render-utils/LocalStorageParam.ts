@@ -1,4 +1,4 @@
-import { isNode } from "typesafecss";
+import { isBrowserMainThread } from "../misc/environment";
 import { observable } from "./mobxTyped";
 import { createSingleton } from "socket-function/src/createSingleton";
 import { niceParse, niceStringify } from "./niceStringify";
@@ -77,13 +77,13 @@ export class LocalStorageParam<T> {
 
     public get(): T {
         this.state.seqNum.value;
-        if (isNode()) return this.defaultValue;
+        if (!isBrowserMainThread()) return this.defaultValue;
         let cache = readCached(this.state);
         if (cache.isDefault) return this.defaultValue;
         return cache.value as T;
     }
     public set(value: T) {
-        if (isNode()) return;
+        if (!isBrowserMainThread()) return;
         let state = this.state;
         let changed = typeof value === "object" || !Object.is(this.get(), value);
         let isDefault = value === this.defaultValue;
@@ -112,7 +112,7 @@ export class LocalStorageParam<T> {
     }
 }
 
-if (!isNode() && !shared.listenersAdded) {
+if (isBrowserMainThread() && !shared.listenersAdded) {
     shared.listenersAdded = true;
     window.addEventListener("storage", (e) => {
         if (e.storageArea !== localStorage) return;
@@ -150,13 +150,13 @@ export class LocalStorageParamStr {
 
     public get() {
         this.state.seqNum;
-        if (isNode()) return "";
+        if (!isBrowserMainThread()) return "";
         return localStorage.getItem(this.storageKey) || "";
     }
     public set(value: string) {
         let prev = this.get();
         this.lastSetValue = value;
-        if (!isNode()) {
+        if (isBrowserMainThread()) {
             if (value === "") {
                 localStorage.removeItem(this.storageKey);
             } else {
@@ -177,7 +177,7 @@ export class LocalStorageParamStr {
     }
 }
 
-if (!isNode()) {
+if (isBrowserMainThread()) {
     // Watch for storage events from other tabs/windows
     window.addEventListener("storage", (e) => {
         for (let param of allParams) {
