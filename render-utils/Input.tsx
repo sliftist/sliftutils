@@ -80,6 +80,20 @@ export class Input extends preact.Component<InputProps> {
         run: (newValue: string) => void;
     } = undefined;
 
+    focused = false;
+    committedValue = "";
+    committedOnUnmount = false;
+    commitValue: ((value: string) => void) | undefined = undefined;
+
+    componentWillUnmount() {
+        if (!this.focused || !this.elem) return;
+        this.focused = false;
+        let value = this.elem.value;
+        if (!this.commitValue || value === this.committedValue) return;
+        this.committedOnUnmount = true;
+        this.commitValue(value);
+    }
+
     render() {
         let flavorOverrides: preact.JSX.CSSProperties = {};
         const { flavor, textarea, hot: hotProp, inputKey, fillWidth, ...nativeProps } = this.props;
@@ -100,7 +114,13 @@ export class Input extends preact.Component<InputProps> {
                 }
                 props.onChangeValue = existingThrottle.run;
             }
+            const baseOnChangeValue = props.onChangeValue;
+            props.onChangeValue = value => {
+                this.committedValue = value;
+                return baseOnChangeValue(value);
+            };
         }
+        this.commitValue = props.onChangeValue;
         if (flavor === "large") {
             flavorOverrides = {
                 fontSize: 18,
@@ -153,6 +173,8 @@ export class Input extends preact.Component<InputProps> {
             onFocus: e => {
                 if (props.type === "checkbox") return;
                 this.onFocusText = e.currentTarget.value;
+                this.focused = true;
+                this.committedValue = e.currentTarget.value;
                 if (!props.noFocusSelect) {
                     e.currentTarget.select();
                 }
@@ -160,12 +182,14 @@ export class Input extends preact.Component<InputProps> {
             },
             onBlur: e => {
                 if (props.type === "checkbox") return;
+                this.focused = false;
                 props.onBlur?.(e);
                 if (e.currentTarget.value === this.lastValue && e.currentTarget.checked === this.lastChecked && hot) return;
                 this.lastValue = e.currentTarget.value;
                 this.lastChecked = e.currentTarget.checked;
                 let result = props.onInput?.(e as any);
                 result = props.onChange?.(e) || result;
+                if (this.committedOnUnmount) return result;
                 result = props.onChangeValue?.(e.currentTarget.value) || result;
                 return result;
             },
