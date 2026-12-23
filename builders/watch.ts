@@ -5,6 +5,7 @@ import { WebSocketServer } from "ws";
 
 const DEBOUNCE_DELAY_MS = 250;
 const DEFAULT_WATCH_PORT = 9876;
+const UNWATCHED_DIRECTORIES = ["node_modules"];
 
 async function main() {
     let args = process.argv.slice(2);
@@ -144,9 +145,9 @@ async function main() {
         return false;
     }
 
-    function watchDirectory(dir: string) {
+    function watchDirectory(dir: string, recursive: boolean) {
         try {
-            let watcher = fs.watch(dir, { recursive: true }, (eventType, filename) => {
+            let watcher = fs.watch(dir, { recursive }, (eventType, filename) => {
                 if (!filename) return;
 
                 let fullPath = path.join(dir, filename);
@@ -165,8 +166,26 @@ async function main() {
         }
     }
 
-    // Start watching the current directory
-    watchDirectory(currentDirectory);
+    let watchRoots = new Set<string>();
+    for (let pattern of patterns) {
+        let fixedPrefix = pattern.split("*")[0];
+        let lastSlash = fixedPrefix.lastIndexOf("/");
+        watchRoots.add(lastSlash > 0 && pattern.includes("*") ? path.join(currentDirectory, fixedPrefix.slice(0, lastSlash)) : currentDirectory);
+    }
+    if (watchRoots.has(currentDirectory)) {
+        watchRoots = new Set<string>();
+        console.log(`Watching directory (top level only): ${currentDirectory}`);
+        watchDirectory(currentDirectory, false);
+        let entries = await fs.promises.readdir(currentDirectory, { withFileTypes: true });
+        for (let entry of entries) {
+            if (!entry.isDirectory() || entry.name.startsWith(".") || UNWATCHED_DIRECTORIES.includes(entry.name)) continue;
+            watchRoots.add(path.join(currentDirectory, entry.name));
+        }
+    }
+    for (let watchRoot of watchRoots) {
+        console.log(`Watching directory: ${watchRoot}`);
+        watchDirectory(watchRoot, true);
+    }
 
     // Run the command once on startup
     console.log("Initial build starting...");
