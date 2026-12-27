@@ -37,6 +37,7 @@ declare module "sliftutils/misc/environment" {
     export declare function triggerIsInBuild(): void;
     export declare function isInBuild(): boolean;
     export declare function isInBrowser(): boolean;
+    export declare function isBrowserMainThread(): boolean;
 
 }
 
@@ -605,6 +606,11 @@ declare module "sliftutils/render-utils/Input" {
             throttle: number;
             run: (newValue: string) => void;
         };
+        focused: boolean;
+        committedValue: string;
+        committedOnUnmount: boolean;
+        commitValue: ((value: string) => void) | undefined;
+        componentWillUnmount(): void;
         render(): preact.JSX.Element;
     }
 
@@ -715,6 +721,17 @@ declare module "sliftutils/render-utils/InputPicker" {
 }
 
 declare module "sliftutils/render-utils/LocalStorageParam" {
+    export declare class LocalStorageParam<T> {
+        readonly storageKey: string;
+        private defaultValue;
+        private state;
+        constructor(storageKey: string, defaultValue: T);
+        get(): T;
+        set(value: T): void;
+        reset(): void;
+        get value(): T;
+        set value(value: T);
+    }
     export declare class LocalStorageParamStr {
         readonly storageKey: string;
         private defaultValue;

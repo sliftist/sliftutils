@@ -36,5 +36,10 @@ export declare class Input extends preact.Component<InputProps> {
         throttle: number;
         run: (newValue: string) => void;
     };
+    focused: boolean;
+    committedValue: string;
+    committedOnUnmount: boolean;
+    commitValue: ((value: string) => void) | undefined;
+    componentWillUnmount(): void;
     render(): preact.JSX.Element;
 }

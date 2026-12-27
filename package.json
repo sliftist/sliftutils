@@ -3,10 +3,6 @@
     "version": "1.9.28",
     "main": "index.js",
     "license": "MIT",
-    "files": [
-        "**/*",
-        ".gitignore"
-    ],
     "scripts": {
         "type": "yarn tsc --noEmit",
         "emit-dts": "yarn tsc --project tsconfig.declarations.json || true",
