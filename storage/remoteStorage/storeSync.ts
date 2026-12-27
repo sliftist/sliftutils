@@ -1,3 +1,4 @@
+import path from "path";
 import { runInfinitePoll, delay, runInfinitePollCallAtStart, runInSerial } from "socket-function/src/batching";
 import { cache } from "socket-function/src/caching";
 import { timeInMinute, sort, promiseObj } from "socket-function/src/misc";
@@ -12,7 +13,8 @@ import { unwrapThrottled } from "./ArchivesThrottled";
 import { ROUTING_FILE, getRoute, routeContains, parseRoutingData, getConfigVersion } from "./remoteConfig";
 import type { BlobStore, IndexEntry } from "./blobStore";
 import { getHistoryFactor, HISTORY_MIN_BYTES } from "./blobStore";
-import { logSyncEvent } from "./storageLogs";
+import { logStorageError, logSyncEvent } from "./storageLogs";
+import { OutsideRouteFiles } from "./outsideRouteFiles";
 import { magenta } from "socket-function/src/formatting/logColors";
 
 // Everything that keeps a store's index in agreement with its sources, plus the two maintenance loops that follow from holding an index (evicting a bounded disk cache, expiring tombstones). The store owns the sources and decides where writes go; this decides what is scanned, pulled, pushed, evicted, and forgotten - so the write path stays readable without the several hundred lines of synchronization machinery interleaved into it.
@@ -93,8 +95,18 @@ export class StoreSync {
     // When each key was last served, for readerDiskLimit's LRU eviction. Never persisted (a restart has no opinion about recency), and only kept for keys that have actually been read - an index entry no one has touched falls back to when we last changed it.
     private lastAccess = new Map<string, number>();
 
+    private outsideRouteFiles: OutsideRouteFiles;
+
     constructor(private store: BlobStore) {
         this.states = store.sources.map(() => newSourceState());
+        this.outsideRouteFiles = new OutsideRouteFiles({
+            filePath: path.join(store.folder, "index", "outsideRoute.json"),
+            folder: store.folder,
+            isInRoute: route => store.storeConfig.isInRoute(route),
+            describeRoutes: () => store.storeConfig.describeRoutes(),
+            deleteFile: key => store.deleteOutsideRoute(key),
+            stopped: store.stopped,
+        });
     }
 
     /** Starts every live source's synchronization, plus the maintenance loops. Called once, by the store's init - the store's index must already be loaded, since scans write straight into it. */
@@ -454,6 +466,9 @@ export class StoreSync {
         logSyncEvent({ event: "scanFinish", store: this.store.folder, source: source.getDebugName(), durationMs: Date.now() - scanStart, listed: files.length, indexedBefore: indexSizeBefore, newPaths: tally.new, updated: tally.updated, tombstones: tally.tombstone, unchanged: tally.unchanged, outsideRoute: tally.filtered, missingOnSource, repointedToLocal, removedFromIndex });
         state.changesAfterTime = Math.max(state.changesAfterTime, scanStart - CHANGES_POLL_OVERLAP);
         state.scanSucceeded = true;
+        if (sourceIndex === 0) {
+            void this.outsideRouteFiles.update(files).catch((e: Error) => logStorageError(`Checking for files outside the route of store ${this.store.folder} failed: ${e.stack ?? e}`));
+        }
         return seen;
     }
 

@@ -7,6 +7,9 @@ export declare class StoreConfig {
     /** No entries is a real state, not an error: a store exists as soon as its folder does, and it may never have heard of a configuration (see StorePolicy). */
     update(entries: HostedConfig[]): void;
     all(): HostedConfig[];
+    isInRoute(route: number): boolean;
+    describeRoutes(): string;
+    private getOpenEntries;
     /**
      * What this store is configured to be right now: the entry whose window contains this moment;
      * failing that the next one due to start; failing that the last one to have ended.

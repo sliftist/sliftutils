@@ -6,6 +6,7 @@ export declare class StoreSync {
     private activities;
     private evicting;
     private lastAccess;
+    private outsideRouteFiles;
     constructor(store: BlobStore);
     /** Starts every live source's synchronization, plus the maintenance loops. Called once, by the store's init - the store's index must already be loaded, since scans write straight into it. */
     start(): void;

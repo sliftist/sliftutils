@@ -3924,6 +3924,7 @@ declare module "sliftutils/storage/remoteStorage/blobStore" {
         setIndexDeleted(key: string, writeTime: number): boolean;
         /** Forgets a key entirely, tombstone included. NOT a deletion: it says nothing happened to the file, only that we no longer know anything about it - for an entry whose holder turned out not to have it, and for a tombstone old enough that everyone has heard. */
         purgeIndexEntry(key: string): void;
+        deleteOutsideRoute(key: string): Promise<void>;
         /** Counts a synchronization transfer in the server's access statistics (see getStore's wiring): "sync get" for bytes pulled off a source, "sync set" for bytes pushed to one. */
         noteSyncTransfer(operation: "sync get" | "sync set", path: string, bytes: number): void;
         /**
@@ -4387,6 +4388,29 @@ declare module "sliftutils/storage/remoteStorage/intermediateSources" {
     }): RemoteConfig;
     /** Intermediates whose window ended more than INTERMEDIATE_EXPIRE_GRACE ago are removed, and the windows they split are rejoined. */
     export declare function expireIntermediateSources(config: RemoteConfig, now: number): RemoteConfig;
+
+}
+
+declare module "sliftutils/storage/remoteStorage/outsideRouteFiles" {
+    import type { ArchiveFileInfo } from "../IArchives";
+    export declare class OutsideRouteFiles {
+        private config;
+        constructor(config: {
+            filePath: string;
+            folder: string;
+            isInRoute: (route: number) => boolean;
+            describeRoutes: () => string;
+            deleteFile: (path: string) => Promise<void>;
+            stopped: {
+                stop: boolean;
+            };
+        });
+        private running;
+        update(files: ArchiveFileInfo[]): Promise<void>;
+        private updateBase;
+        private readNoticed;
+        private writeNoticed;
+    }
 
 }
 
@@ -4921,6 +4945,9 @@ declare module "sliftutils/storage/remoteStorage/storeConfig" {
         /** No entries is a real state, not an error: a store exists as soon as its folder does, and it may never have heard of a configuration (see StorePolicy). */
         update(entries: HostedConfig[]): void;
         all(): HostedConfig[];
+        isInRoute(route: number): boolean;
+        describeRoutes(): string;
+        private getOpenEntries;
         /**
          * What this store is configured to be right now: the entry whose window contains this moment;
          * failing that the next one due to start; failing that the last one to have ended.
@@ -5001,6 +5028,7 @@ declare module "sliftutils/storage/remoteStorage/storeSync" {
         private activities;
         private evicting;
         private lastAccess;
+        private outsideRouteFiles;
         constructor(store: BlobStore);
         /** Starts every live source's synchronization, plus the maintenance loops. Called once, by the store's init - the store's index must already be loaded, since scans write straight into it. */
         start(): void;

@@ -913,6 +913,12 @@ export class BlobStore {
         this.index.purge(key);
     }
 
+    public async deleteOutsideRoute(key: string): Promise<void> {
+        await this.ownDisk.del(key);
+        this.index.purge(key);
+        logMutation({ op: "deleteOutsideRoute", folder: this.folder, store: this.storeName, path: key });
+    }
+
     /** Counts a synchronization transfer in the server's access statistics (see getStore's wiring): "sync get" for bytes pulled off a source, "sync set" for bytes pushed to one. */
     public noteSyncTransfer(operation: "sync get" | "sync set", path: string, bytes: number): void {
         logMutation({ op: operation, folder: this.folder, store: this.storeName, path, size: bytes });

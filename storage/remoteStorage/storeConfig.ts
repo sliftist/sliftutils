@@ -1,5 +1,6 @@
 import { sort } from "socket-function/src/misc";
-import { HostedConfig, FULL_VALID_WINDOW } from "../IArchives";
+import { HostedConfig, FULL_ROUTE, FULL_VALID_WINDOW } from "../IArchives";
+import { routeContains } from "./remoteConfig";
 
 // The configuration of ONE store, kept current. A store is named by its entries (see CommonConfig.name), and at any instant exactly one of them is in effect - the config write path enforces that - so "the configuration of this store right now" is a single entry, and everything the store does with routes, flags and limits reads it from here rather than being handed a snapshot that goes stale.
 
@@ -29,6 +30,18 @@ export class StoreConfig {
 
     public all(): HostedConfig[] {
         return this.entries;
+    }
+
+    public isInRoute(route: number): boolean {
+        let open = this.getOpenEntries();
+        return !open.length || open.some(x => routeContains(x.route, route));
+    }
+    public describeRoutes(): string {
+        return JSON.stringify(this.getOpenEntries().map(x => x.route || FULL_ROUTE));
+    }
+    private getOpenEntries(): HostedConfig[] {
+        let now = Date.now();
+        return this.entries.filter(x => now < x.validWindow[1]);
     }
 
     /**

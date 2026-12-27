@@ -278,6 +278,7 @@ export declare class BlobStore {
     setIndexDeleted(key: string, writeTime: number): boolean;
     /** Forgets a key entirely, tombstone included. NOT a deletion: it says nothing happened to the file, only that we no longer know anything about it - for an entry whose holder turned out not to have it, and for a tombstone old enough that everyone has heard. */
     purgeIndexEntry(key: string): void;
+    deleteOutsideRoute(key: string): Promise<void>;
     /** Counts a synchronization transfer in the server's access statistics (see getStore's wiring): "sync get" for bytes pulled off a source, "sync set" for bytes pushed to one. */
     noteSyncTransfer(operation: "sync get" | "sync set", path: string, bytes: number): void;
     /**
