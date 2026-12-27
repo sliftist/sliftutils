@@ -5091,6 +5091,16 @@ declare module "sliftutils/storage/remoteStorage/storeSync" {
 
 }
 
+declare module "sliftutils/storage/remoteStorage/syncSpace" {
+    export declare function isSyncRefused(folder: string): boolean;
+    export declare function reserveSyncSpace(config: {
+        folder: string;
+        source: string;
+        getRemainingBytes: () => number;
+    }): Promise<(() => void) | undefined>;
+
+}
+
 declare module "sliftutils/storage/remoteStorage/validation" {
     export declare function assertValidName(value: string, kind: string): void;
     /** A store's name (see CommonConfig.name), which also allows dots - a name is often a host or a version, and both read wrong without them. It is one path segment of the store's folder, so the two names that would mean a different folder entirely are rejected: everything else containing dots is just a name. */

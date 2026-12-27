@@ -14,6 +14,7 @@ import { ROUTING_FILE, getRoute, routeContains, parseRoutingData, getConfigVersi
 import type { BlobStore, IndexEntry } from "./blobStore";
 import { logStorageError, logSyncEvent } from "./storageLogs";
 import { OutsideRouteFiles } from "./outsideRouteFiles";
+import { reserveSyncSpace } from "./syncSpace";
 import { magenta } from "socket-function/src/formatting/logColors";
 
 // Everything that keeps a store's index in agreement with its sources, plus the two maintenance loops that follow from holding an index (evicting a bounded disk cache, expiring tombstones). The store owns the sources and decides where writes go; this decides what is scanned, pulled, pushed, evicted, and forgotten - so the write path stays readable without the several hundred lines of synchronization machinery interleaved into it.
@@ -499,7 +500,7 @@ export class StoreSync {
         // Files first, then the deletions - two walks now that they are two maps, and the deletions one is the short one
         let pushable: { key: string; writeTime: number; entry?: IndexEntry }[] = [];
         for (let [key, entry] of this.store.indexEntries()) {
-            if (entry.sourcesListIndex === targetSourcesListIndex) continue;
+            if (sourceIndex === 0 || entry.sourcesListIndex === targetSourcesListIndex) continue;
             pushable.push({ key, writeTime: entry.writeTime, entry });
         }
         for (let [key, tombstone] of this.store.deletedEntries()) {
@@ -625,6 +626,12 @@ export class StoreSync {
             doneBytes: 0,
             totalBytes,
         };
+        let releaseSpace = await reserveSyncSpace({
+            folder: this.store.folder,
+            source: source.getDebugName(),
+            getRemainingBytes: () => Math.max(0, totalBytes - (activity.doneBytes || 0)),
+        });
+        if (!releaseSpace) return;
         this.activities.add(activity);
         logSyncEvent({ event: "deltaSyncStart", store: this.store.folder, source: source.getDebugName(), diffBased: state.supportsChangesAfter, files: pending.length, bytes: totalBytes });
         let progressLogged = false;
@@ -722,6 +729,7 @@ export class StoreSync {
         } finally {
             clearInterval(progressTimer);
             clearInterval(slowErrorTimer);
+            releaseSpace();
             this.activities.delete(activity);
             // A sync slow enough to have logged progress also logs its completion
             if (progressLogged) {

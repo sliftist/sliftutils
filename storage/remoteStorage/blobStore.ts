@@ -16,6 +16,7 @@ import { StoreSync } from "./storeSync";
 import { StoreConfig } from "./storeConfig";
 import { asDelayed, unwrapDelayed } from "./ArchivesDelayed";
 import { logMutation, logStorageError, logStorageWarn } from "./storageLogs";
+import { isSyncRefused } from "./syncSpace";
 
 // The storage engine of the remote storage server. Data lives in synchronization sources (at minimum an ArchivesDisk, the local disk); BlobStore keeps an index of every file (path, last modified time, size, and which source currently holds the data) in a BulkDatabase2, and answers every read from it (see ArchivesSource in IArchives.ts). Keeping that index in agreement with the sources is StoreSync's job, not this file's; what lives here is the index itself, reads, writes, and the validation a write has to pass.
 
@@ -1049,6 +1050,7 @@ export class BlobStore {
 
     // The read's bytes came from a remote source, so write them onto our own base source (the local disk), which becomes the entry's new holder - reads only pay the remote fetch once
     private async cacheRead(key: string, result: { data: Buffer; writeTime: number }): Promise<void> {
+        if (isSyncRefused(this.folder)) return;
         await this.sources[0].source.set(key, result.data, { lastModified: result.writeTime, forceSetImmutable: true, noChecks: true });
         this.setIndexEntry(key, { writeTime: result.writeTime, size: result.data.length, sourcesListIndex: this.sourcesListIndexOfSlot(0) });
         // A down-cache pulls the bytes off a source exactly like synchronization does, so it counts (and logs) the same way
