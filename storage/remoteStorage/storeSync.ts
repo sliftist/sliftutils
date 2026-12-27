@@ -12,7 +12,6 @@ import { ArchivesBackblaze } from "../backblaze";
 import { unwrapThrottled } from "./ArchivesThrottled";
 import { ROUTING_FILE, getRoute, routeContains, parseRoutingData, getConfigVersion } from "./remoteConfig";
 import type { BlobStore, IndexEntry } from "./blobStore";
-import { getHistoryFactor, HISTORY_MIN_BYTES } from "./blobStore";
 import { logStorageError, logSyncEvent } from "./storageLogs";
 import { OutsideRouteFiles } from "./outsideRouteFiles";
 import { magenta } from "socket-function/src/formatting/logColors";
@@ -117,7 +116,6 @@ export class StoreSync {
         }
         runInfinitePoll(CONFIG_POLL_INTERVAL, () => this.pollRoutingConfig(), this.store.stopped);
         runInfinitePoll(TOMBSTONE_CLEANUP_INTERVAL, () => this.cleanupTombstones(), this.store.stopped);
-        runInfinitePoll(TOMBSTONE_CLEANUP_INTERVAL, () => this.enforceHistoryLimit(), this.store.stopped);
         // Read live: the limit comes from the config, so a store that gains one later starts enforcing it without being restarted
         runInfinitePoll(DISK_LIMIT_CHECK_INTERVAL, () => this.enforceDiskLimit(), this.store.stopped);
     }
@@ -467,9 +465,24 @@ export class StoreSync {
         state.changesAfterTime = Math.max(state.changesAfterTime, scanStart - CHANGES_POLL_OVERLAP);
         state.scanSucceeded = true;
         if (sourceIndex === 0) {
+            this.forgetMissingHistory({ onDisk: seen, scanStart });
             void this.outsideRouteFiles.update(files).catch((e: Error) => logStorageError(`Checking for files outside the route of store ${this.store.folder} failed: ${e.stack ?? e}`));
         }
         return seen;
+    }
+
+    private forgetMissingHistory(config: { onDisk: Map<string, number>; scanStart: number }): void {
+        let { onDisk, scanStart } = config;
+        let count = 0;
+        let bytes = 0;
+        for (let [key, entry] of this.store.markedEntries()) {
+            if (onDisk.has(key) || entry.changedAt >= scanStart) continue;
+            this.store.forgetMarkedValue(key);
+            count++;
+            bytes += entry.size;
+        }
+        if (!count) return;
+        console.warn(`${formatNumber(count)} deleted files (${formatNumber(bytes)}B) in the deletion history of store ${this.store.folder} are not on its disk, so they can't be restored and no longer count as history`);
     }
 
     // The push direction of synchronization: everything we know that the source is missing (or holds an older copy of) is written to it — including deletions, as tombstone writes. This is what heals a source whose background writes failed (e.g. it was down): the next scan sees what's missing and re-sends it. A failing file is skipped, not fatal (immutable targets are handled by forceSetImmutable, and one unreadable value must not stop the rest of the pass) - only a run of consecutive failures (the source itself is down) aborts until the next scan cycle.
@@ -490,6 +503,7 @@ export class StoreSync {
             pushable.push({ key, writeTime: entry.writeTime, entry });
         }
         for (let [key, tombstone] of this.store.deletedEntries()) {
+            if (sourceIndex === 0 && this.store.getMarkedEntry(key)) continue;
             pushable.push({ key, writeTime: tombstone.writeTime });
         }
         for (let { key, writeTime, entry } of pushable) {
@@ -777,7 +791,6 @@ export class StoreSync {
         for (let [key, tombstone] of this.store.deletedEntries()) {
             if (this.store.stopped.stop) return;
             if (tombstone.writeTime > cutoff) continue;
-            // A MARKED deletion never expires by time - its bytes are still on disk, and purging the tombstone would let the next disk scan resurrect them as live. Retention expires it by SIZE (enforceHistoryLimit); only once the bytes are gone does the plain tombstone age out here.
             if (this.store.getMarkedEntry(key)) continue;
             this.store.purgeIndexEntry(key);
             for (let i = 0; i < this.store.sources.length; i++) {
@@ -793,28 +806,4 @@ export class StoreSync {
         }
     }
 
-    // Deletion history retention: marked files keep their bytes on our disk until the history outgrows max(HISTORY_MIN_BYTES, live bytes * history factor); then the OLDEST deletions lose their bytes and become plain tombstones, which age out normally (cleanupTombstones)
-    private async enforceHistoryLimit(): Promise<void> {
-        let allowed = Math.max(HISTORY_MIN_BYTES, this.store.indexTotals().byteCount * await getHistoryFactor());
-        let marked: { key: string; size: number; deleteTime: number }[] = [];
-        let totalBytes = 0;
-        for (let [key, entry] of this.store.markedEntries()) {
-            marked.push({ key, size: entry.size, deleteTime: entry.deleteTime });
-            totalBytes += entry.size;
-        }
-        if (totalBytes <= allowed) return;
-        let startedWithBytes = totalBytes;
-        sort(marked, x => x.deleteTime);
-        let dropped = 0;
-        let droppedBytes = 0;
-        for (let { key, size } of marked) {
-            if (this.store.stopped.stop) return;
-            if (totalBytes <= allowed) break;
-            await this.store.dropMarkedHistory(key);
-            totalBytes -= size;
-            dropped++;
-            droppedBytes += size;
-        }
-        console.log(`Deletion history of store ${this.store.folder} outgrew its budget (${formatNumber(startedWithBytes)}B kept vs ${formatNumber(allowed)}B allowed): dropped the ${dropped} oldest marked files (${formatNumber(droppedBytes)}B); their tombstones remain until they age out`);
-    }
 }

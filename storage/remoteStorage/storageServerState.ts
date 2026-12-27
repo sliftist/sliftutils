@@ -14,6 +14,11 @@ import { StorageClientController } from "./storageClientController";
 import { isSelfSource } from "./storePlan";
 import { countBucketWrite, getBucketWriteStats, trackAccess, BucketWriteStats } from "./accessStats";
 import { logMutation } from "./storageLogs";
+import { enforceHistoryLimit } from "./historyLimit";
+import { runInfinitePoll } from "socket-function/src/batching";
+import { timeInHour } from "socket-function/src/misc";
+
+const HISTORY_LIMIT_INTERVAL = timeInHour;
 
 /**
  * What this server HAS: the stores, by name (getStore) - made once, self-configuring from there -
@@ -30,6 +35,10 @@ import { logMutation } from "./storageLogs";
 const stores = new Map<string, BlobStore>();
 // The opened stores of each `${account}/${bucketName}`, by name - which buckets are ACTIVE (something touched them), for deploy handoffs and the debug pages. Purely a registry of what getStore already made.
 const activeStores = new Map<string, Map<string, BlobStore>>();
+
+export function startHistoryLimit(limitBytes: number): void {
+    runInfinitePoll(HISTORY_LIMIT_INTERVAL, () => enforceHistoryLimit({ stores: Array.from(stores.values()), limitBytes }));
+}
 
 export function getStore(account: string, bucketName: string, name: string, callerNodeId?: string): BlobStore {
     // The one place a name becomes a folder, so the one place it is validated (it can come straight off the wire)

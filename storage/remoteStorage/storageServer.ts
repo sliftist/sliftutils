@@ -10,6 +10,8 @@ import { RemoteStorageController } from "./storageController";
 import { setStorageServerConfig, setWritesRejectedReason, addExtraListenPort, removeExtraListenPort } from "./serverConfig";
 import { detectDeployTakeover, setAltPort, getAltPortListenEnd, getMainPortAcquireDelay } from "./deployTakeover";
 import { parseStorageUrl } from "./ArchivesRemote";
+import { startHistoryLimit } from "./storageServerState";
+import { DEFAULT_HISTORY_LIMIT_BYTES } from "./historyLimit";
 // Import browser code, so it is allowed to be required by the client
 import "./accessPage";
 
@@ -43,6 +45,7 @@ export type HostStorageServerConfig = {
     folder: string;
     // When free space on the folder's drive drops below this many bytes, the server console.errors every 15 minutes. Below 10% of it, the server also rejects write operations (creating files, large uploads, new buckets) — reads, findInfo, and deletes still work so the user can free space. Default 25 GiB.
     lowSpaceThresholdBytes?: number;
+    historyLimitBytes?: number;
     // LAN-only mode: do NOT forward ports (no UPnP/NAT mapping), and the ip-domain must be based on this machine's INTERNAL ipv4 (its LAN address) instead of its external ip. For a server other machines only reach over the local network.
     internal?: boolean;
     // Serve a self-signed TLS cert signed by this machine's CA, instead of obtaining a real (ACME/Cloudflare) certificate. For a domain we don't control DNS for. Clients trust it by trusting our CA, or by visiting the server once and accepting the certificate in the browser.
@@ -117,6 +120,10 @@ export async function hostStorageServer(config: HostStorageServerConfig): Promis
             .catch(e => console.error(`Disk space check failed for ${folder}:`, e));
     }, DISK_SPACE_CHECK_INTERVAL_MS);
     (interval as { unref?: () => void }).unref?.();
+
+    let historyLimitBytes = config.historyLimitBytes ?? DEFAULT_HISTORY_LIMIT_BYTES;
+    console.log(`Keeping up to ${formatBytes(historyLimitBytes)} of deleted files as history`);
+    startHistoryLimit(historyLimitBytes);
 
     await hostServer({
         domain,

@@ -48,11 +48,11 @@ export declare class StoreSync {
     private windowsAllowScanning;
     private startSourceSyncLoops;
     private pullSource;
+    private forgetMissingHistory;
     private pushSource;
     private updateScanIndex;
     private pollChanges;
     private copySourceFiles;
     private enforceDiskLimit;
     private cleanupTombstones;
-    private enforceHistoryLimit;
 }

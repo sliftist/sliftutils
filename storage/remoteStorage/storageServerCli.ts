@@ -2,6 +2,8 @@ import { hostStorageServer } from "./storageServer";
 import { getArg, getFlag } from "./cliArgs";
 import { keysRepo } from "../../security/machines/machines";
 
+const BYTES_PER_GB = 1024 * 1024 * 1024;
+
 // Hosts a storage server from the command line (via the storageserver bin, see package.json).
 
 process.on("unhandledRejection", (error) => {
@@ -38,10 +40,20 @@ async function main() {
         }
     }
 
+    let historyLimitBytes: number | undefined;
+    let historyLimitGB = getArg("historyLimitGB");
+    if (historyLimitGB) {
+        historyLimitBytes = +historyLimitGB * BYTES_PER_GB;
+        if (!(historyLimitBytes >= 0)) {
+            throw new Error(`--historyLimitGB must be a number of gigabytes, at least 0, was ${JSON.stringify(historyLimitGB)}`);
+        }
+    }
+
     await hostStorageServer({
         url,
         folder,
         lowSpaceThresholdBytes,
+        historyLimitBytes,
         // Do not forward ports, and base the ip-domain on our internal LAN ip instead of our external ip (for LAN-only servers behind a NAT we can't/won't open)
         internal: getFlag("internal"),
         // Serve a self-signed TLS cert signed by this machine's CA instead of getting a real (ACME) one - for servers without a Cloudflare-managed domain. Clients trust it by trusting the CA, or by visiting the server once and accepting the certificate.

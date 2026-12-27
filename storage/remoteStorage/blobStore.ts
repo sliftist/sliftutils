@@ -27,13 +27,6 @@ const DISCARDED_UPLOAD_PREFIX = "discarded_";
 // set refuses empty buffers, and an undelete carries no data - this single ignored byte satisfies the wire
 const UNDELETE_PLACEHOLDER = Buffer.from([1]);
 
-// Deletion history: deleted files keep their bytes on disk (marked in the index) until the history outgrows max(HISTORY_MIN_BYTES, live bytes * history factor) - see StoreSync.enforceHistoryLimit
-export const HISTORY_MIN_BYTES = 10 * 1024 * 1024 * 1024;
-const HISTORY_FACTOR = 1;
-/** The multiple of a store's live bytes its deletion history may grow to. Async so it can later become dynamic and user-configurable; for now it is a constant. */
-export async function getHistoryFactor(): Promise<number> {
-    return HISTORY_FACTOR;
-}
 
 
 /** What we store about a file. Its times are not in here: the index keeps those for every key, deleted ones included (see TransactionFile). */
@@ -838,6 +831,9 @@ export class BlobStore {
         await this.ownDisk.del(key);
         this.index.dropValue(key);
     }
+    public forgetMarkedValue(key: string): void {
+        this.index.dropValue(key);
+    }
 
     /** See SetConfig.undelete: flips a marked deletion back to live (fresh write time, so the restore outranks the deletion everywhere it propagated) - the bytes never left the disk, so reads just work again. Internal restores are a peer's propagation and tolerate having nothing to restore (this node may never have held the file); a caller's restore throws instead. */
     private async undeleteKey(key: string, writeTime: number, internal: boolean | undefined): Promise<void> {
@@ -1107,7 +1103,6 @@ export class BlobStore {
         }
         // Only our own (first) source blocks the write. Downstream sources are written in the background: a down downstream source must not fail or stall writes, and reconciliation re-sends anything they missed once they come back.
         if (data.length === 0) {
-            // The bytes STAY on our disk, as deletion history: the index marks the key deleted (keeping its value - see TransactionFile.delete), reads stop finding it, and the retention pass physically removes the oldest history once it outgrows its budget (see StoreSync.enforceHistoryLimit). The marked index entry is the whole of the local deletion.
             this.setIndexDeleted(key, writeTime);
         } else {
             await this.sources[first].source.set(key, data, { lastModified: writeTime, noChecks: true });

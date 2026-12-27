@@ -3650,9 +3650,6 @@ declare module "sliftutils/storage/remoteStorage/blobStore" {
     import { StoreSync } from "./storeSync";
     import { StoreConfig } from "./storeConfig";
     export declare const WINDOW_END_FLUSH_MARGIN: number;
-    export declare const HISTORY_MIN_BYTES: number;
-    /** The multiple of a store's live bytes its deletion history may grow to. Async so it can later become dynamic and user-configurable; for now it is a constant. */
-    export declare function getHistoryFactor(): Promise<number>;
     /** What we store about a file. Its times are not in here: the index keeps those for every key, deleted ones included (see TransactionFile). */
     type IndexValue = {
         size: number;
@@ -3901,6 +3898,7 @@ declare module "sliftutils/storage/remoteStorage/blobStore" {
         };
         /** Physically removes a marked file's bytes from our disk and drops its kept value, leaving a plain tombstone that ages out normally - retention calling time on the oldest history. */
         dropMarkedHistory(key: string): Promise<void>;
+        forgetMarkedValue(key: string): void;
         /** See SetConfig.undelete: flips a marked deletion back to live (fresh write time, so the restore outranks the deletion everywhere it propagated) - the bytes never left the disk, so reads just work again. Internal restores are a peer's propagation and tolerate having nothing to restore (this node may never have held the file); a caller's restore throws instead. */
         private undeleteKey;
         /** How many files we hold, deletions excluded. */
@@ -4352,6 +4350,16 @@ declare module "sliftutils/storage/remoteStorage/deployTakeover" {
     /** How long to wait between main-port acquisition attempts: tight around our predecessor's scheduled death (when the port actually frees), relaxed otherwise. */
     export declare function getMainPortAcquireDelay(): number;
     export {};
+
+}
+
+declare module "sliftutils/storage/remoteStorage/historyLimit" {
+    import type { BlobStore } from "./blobStore";
+    export declare const DEFAULT_HISTORY_LIMIT_BYTES: number;
+    export declare function enforceHistoryLimit(config: {
+        stores: BlobStore[];
+        limitBytes: number;
+    }): Promise<void>;
 
 }
 
@@ -4839,6 +4847,7 @@ declare module "sliftutils/storage/remoteStorage/storageServer" {
         url: string;
         folder: string;
         lowSpaceThresholdBytes?: number;
+        historyLimitBytes?: number;
         internal?: boolean;
         selfSigned?: boolean;
     };
@@ -4858,6 +4867,7 @@ declare module "sliftutils/storage/remoteStorage/storageServerState" {
     import { RemoteConfig, SourceConfig, IArchives, ArchivesConfig, ArchivesSyncStatus } from "../IArchives";
     import { BucketDiskInfo } from "./bucketDisk";
     import { BucketWriteStats } from "./accessStats";
+    export declare function startHistoryLimit(limitBytes: number): void;
     export declare function getStore(account: string, bucketName: string, name: string, callerNodeId?: string): BlobStore;
     /** The store serving a request: the one the client's selected entry NAMES. Account, name, and bucket ARE the folder, so this is a direct lookup, never a search of what exists - and a name this server has never seen is CREATED, never rejected, because asking for a name is the instruction to have that store (one name, one folder, one index; it configures itself once the routing config lands in it). Nothing else about the request is compared - not the window, not the route, not the flags - which is the whole point of naming it: a client a config version behind on some flag still reaches the right store. */
     export declare function findBucketStore(account: string, bucketName: string, sourceConfig: SourceConfig | undefined): BlobStore;
@@ -5070,13 +5080,13 @@ declare module "sliftutils/storage/remoteStorage/storeSync" {
         private windowsAllowScanning;
         private startSourceSyncLoops;
         private pullSource;
+        private forgetMissingHistory;
         private pushSource;
         private updateScanIndex;
         private pollChanges;
         private copySourceFiles;
         private enforceDiskLimit;
         private cleanupTombstones;
-        private enforceHistoryLimit;
     }
 
 }

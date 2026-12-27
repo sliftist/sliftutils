@@ -4,9 +4,6 @@ import { IArchives, ArchiveFileInfo, ArchivesSource, ArchivesSyncStatus, Changes
 import { StoreSync } from "./storeSync";
 import { StoreConfig } from "./storeConfig";
 export declare const WINDOW_END_FLUSH_MARGIN: number;
-export declare const HISTORY_MIN_BYTES: number;
-/** The multiple of a store's live bytes its deletion history may grow to. Async so it can later become dynamic and user-configurable; for now it is a constant. */
-export declare function getHistoryFactor(): Promise<number>;
 /** What we store about a file. Its times are not in here: the index keeps those for every key, deleted ones included (see TransactionFile). */
 type IndexValue = {
     size: number;
@@ -255,6 +252,7 @@ export declare class BlobStore {
     };
     /** Physically removes a marked file's bytes from our disk and drops its kept value, leaving a plain tombstone that ages out normally - retention calling time on the oldest history. */
     dropMarkedHistory(key: string): Promise<void>;
+    forgetMarkedValue(key: string): void;
     /** See SetConfig.undelete: flips a marked deletion back to live (fresh write time, so the restore outranks the deletion everywhere it propagated) - the bytes never left the disk, so reads just work again. Internal restores are a peer's propagation and tolerate having nothing to restore (this node may never have held the file); a caller's restore throws instead. */
     private undeleteKey;
     /** How many files we hold, deletions excluded. */
