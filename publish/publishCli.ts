@@ -3,7 +3,6 @@ import fs from "fs/promises";
 import os from "os";
 import path from "path";
 import { delay } from "socket-function/src/batching";
-import { formatTime } from "socket-function/src/formatting/format";
 
 const REGISTRY = "https://registry.npmjs.org";
 const NPMRC_PATH = path.join(os.homedir(), ".npmrc");
@@ -12,7 +11,7 @@ const LOGIN_URL_PATTERN = /https:\/\/www\.npmjs\.com\/login\S*/;
 const PUBLISH_SUCCESS_TEXT = "success Published";
 const OTP_REQUIRED_PATTERN = /two.factor|one-time|\botp\b|user TTY/i;
 const APPROVAL_POLL_FALLBACK = 2000;
-const APPROVAL_TIMEOUT = 1000 * 60 * 10;
+const RETRY_DELAY = 1000 * 30;
 const MAX_LOGGED_BODY = 500;
 const BUMP_FLAGS = ["--patch", "--minor", "--major"];
 const CHECK_FLAG = "--check";
@@ -85,21 +84,28 @@ function describeResponse(response: RegistryResponse) {
 
 async function loginThroughBrowser() {
     console.log(`Logging in to ${REGISTRY} through the browser. Approve the login on the page that opens (LastPass has to be enabled for npmjs.com before the passkey shows up).`);
-    let opened = false;
-    let result = await run({
-        command: `npm login --auth-type=web --registry ${REGISTRY}`,
-        cwd: process.cwd(),
-        onOutput: output => {
-            if (opened) return;
-            let loginUrl = LOGIN_URL_PATTERN.exec(output)?.[0];
-            if (!loginUrl) return;
-            opened = true;
-            openInBrowser(loginUrl);
-            console.log(`Opened ${loginUrl}`);
-        },
-    });
-    if (result.code !== 0) {
-        throw new Error(`npm login --auth-type=web exited with code ${result.code}:\n${result.output.slice(-MAX_LOGGED_BODY)}`);
+    let everOpened = false;
+    while (true) {
+        let opened = false;
+        let result = await run({
+            command: `npm login --auth-type=web --registry ${REGISTRY}`,
+            cwd: process.cwd(),
+            onOutput: output => {
+                if (opened) return;
+                let loginUrl = LOGIN_URL_PATTERN.exec(output)?.[0];
+                if (!loginUrl) return;
+                opened = true;
+                everOpened = true;
+                openInBrowser(loginUrl);
+                console.log(`Opened ${loginUrl}. Waiting until it is approved, with no time limit.`);
+            },
+        });
+        if (result.code === 0) break;
+        if (!everOpened) {
+            throw new Error(`npm login --auth-type=web exited with code ${result.code}:\n${result.output.slice(-MAX_LOGGED_BODY)}`);
+        }
+        console.log(`npm login stopped waiting (exit code ${result.code}) at ${new Date().toISOString()}, so the login page probably expired. Opening a new one in ${RETRY_DELAY / 1000}s.`);
+        await delay(RETRY_DELAY);
     }
     let token = await readToken();
     if (!token) {
@@ -108,13 +114,19 @@ async function loginThroughBrowser() {
     return token;
 }
 
-async function approveInBrowser(config: { authUrl: string; doneUrl: string; token: string; userAgent: string }) {
+async function approveInBrowser(config: { authUrl: string; doneUrl: string; token: string; userAgent: string }): Promise<string | undefined> {
     let { authUrl, doneUrl, token, userAgent } = config;
     openInBrowser(authUrl);
-    console.log(`Opened ${authUrl}. Approve the publish there with the security key (LastPass has to be enabled for npmjs.com before the passkey shows up). Waiting up to ${formatTime(APPROVAL_TIMEOUT)}.`);
-    let deadline = Date.now() + APPROVAL_TIMEOUT;
-    while (Date.now() < deadline) {
-        let done = await registryRequest({ url: doneUrl, method: "GET", token, userAgent });
+    console.log(`Opened ${authUrl}. Approve the publish there with the security key (LastPass has to be enabled for npmjs.com before the passkey shows up). Waiting until it is approved, with no time limit.`);
+    while (true) {
+        let done: RegistryResponse;
+        try {
+            done = await registryRequest({ url: doneUrl, method: "GET", token, userAgent });
+        } catch (e) {
+            console.log(`Polling for the approval failed at ${new Date().toISOString()}, trying again in ${RETRY_DELAY / 1000}s:`, (e as Error).stack ?? e);
+            await delay(RETRY_DELAY);
+            continue;
+        }
         if (done.status === 200) {
             let otp = (JSON.parse(done.body) as { token?: string }).token;
             if (!otp) {
@@ -124,12 +136,13 @@ async function approveInBrowser(config: { authUrl: string; doneUrl: string; toke
             return otp;
         }
         if (done.status !== 202) {
-            throw new Error(`Expected 200 or 202 polling ${doneUrl}, was ${describeResponse(done)}`);
+            console.log(`The approval page ${authUrl} stopped being valid at ${new Date().toISOString()} (${describeResponse(done)}). Opening a new one in ${RETRY_DELAY / 1000}s.`);
+            await delay(RETRY_DELAY);
+            return undefined;
         }
         let retryAfter = Number(done.headers.get("retry-after")) * 1000;
         await delay(retryAfter > 0 && retryAfter || APPROVAL_POLL_FALLBACK);
     }
-    throw new Error(`The publish wasn't approved at ${authUrl} within ${formatTime(APPROVAL_TIMEOUT)}`);
 }
 
 async function getOneTimePassword(config: { packageName: string; check?: boolean }): Promise<{ otp?: string; loggedIn?: boolean }> {
@@ -169,7 +182,9 @@ async function getOneTimePassword(config: { packageName: string; check?: boolean
         return {};
     }
     if (probe.status === 401 && parsed.authUrl && parsed.doneUrl) {
-        return { otp: await approveInBrowser({ authUrl: parsed.authUrl, doneUrl: parsed.doneUrl, token, userAgent }) };
+        let otp = await approveInBrowser({ authUrl: parsed.authUrl, doneUrl: parsed.doneUrl, token, userAgent });
+        if (!otp) return await getOneTimePassword(config);
+        return { otp };
     }
     if (probe.status !== 401) {
         throw new Error(`Expected the no-op dist-tag write ${probeUrl} (latest ${latest}) to ask for two-factor approval (401 with authUrl and doneUrl), was ${describeResponse(probe)}`);

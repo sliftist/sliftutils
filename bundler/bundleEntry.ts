@@ -46,8 +46,7 @@ async function main() {
 
     let loaded = Object.values(require.cache).filter((x): x is NodeJS.Module => !!x && x.id !== module.id);
     let modules = reachableModules({ entryPath: require.resolve(entryPoint), loaded });
-    let left = loaded.filter(x => !modules.includes(x)).map(x => normalizePath(x.filename));
-    console.log(`Bundling ${modules.length} modules reachable from ${entryPoint}; left out ${left.length} loaded only by the build itself${left.some(x => x.includes("/typescript/")) && " (the TypeScript compiler among them)" || ""}`);
+    console.log(`Bundling ${modules.length} modules from ${entryPoint}`);
 
     let bundled = await bundle({
         modules,
