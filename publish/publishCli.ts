@@ -10,6 +10,7 @@ const TOKEN_PATTERN = /^\/\/registry\.npmjs\.org\/:_authToken=(.+)$/m;
 const LOGIN_URL_PATTERN = /https:\/\/www\.npmjs\.com\/login\S*/;
 const PUBLISH_SUCCESS_TEXT = "success Published";
 const OTP_REQUIRED_PATTERN = /two.factor|one-time|\botp\b|user TTY/i;
+const WAYLAND_SOCKET_PATTERN = /^wayland-\d+$/;
 const APPROVAL_POLL_FALLBACK = 2000;
 const RETRY_DELAY = 1000 * 30;
 const MAX_LOGGED_BODY = 500;
@@ -21,10 +22,32 @@ Publishes the package in the current folder (or --cwd) with yarn publish. npm's 
 
 type RegistryResponse = { status: number; headers: Headers; body: string };
 
-function openInBrowser(url: string) {
+/** Where the desktop is, for when we are started by something outside of it (a system service, ssh), which has none of the variables a browser needs to find it. */
+async function getDesktopEnvironment() {
+    let env = { ...process.env };
+    if (env.WAYLAND_DISPLAY || env.DISPLAY) return env;
+    let runtimeDir = env.XDG_RUNTIME_DIR || `/run/user/${process.getuid?.()}`;
+    let names = await fs.readdir(runtimeDir).catch(() => [] as string[]);
+    let wayland = names.find(name => WAYLAND_SOCKET_PATTERN.test(name));
+    if (!wayland) return env;
+    env.XDG_RUNTIME_DIR = runtimeDir;
+    env.WAYLAND_DISPLAY = wayland;
+    env.DBUS_SESSION_BUS_ADDRESS = env.DBUS_SESSION_BUS_ADDRESS || `unix:path=${runtimeDir}/bus`;
+    return env;
+}
+
+async function openInBrowser(url: string) {
+    let env = await getDesktopEnvironment();
     let child = process.platform === "win32"
         ? spawn("cmd", ["/c", "start", "", url], { detached: true, stdio: "ignore" })
-        : spawn("xdg-open", [url], { detached: true, stdio: "ignore" });
+        : spawn("xdg-open", [url], { detached: true, stdio: "ignore", env });
+    let failed = (reason: string) => console.error(`The browser did NOT open (${reason}, WAYLAND_DISPLAY ${JSON.stringify(env.WAYLAND_DISPLAY || "")}, DISPLAY ${JSON.stringify(env.DISPLAY || "")}). Open this page by hand: ${url}`);
+    child.on("error", e => failed(e.stack ?? String(e)));
+    child.on("exit", code => {
+        if (code) {
+            failed(`exit code ${code}`);
+        }
+    });
     child.unref();
 }
 
@@ -96,8 +119,8 @@ async function loginThroughBrowser() {
                 if (!loginUrl) return;
                 opened = true;
                 everOpened = true;
-                openInBrowser(loginUrl);
-                console.log(`Opened ${loginUrl}. Waiting until it is approved, with no time limit.`);
+                void openInBrowser(loginUrl);
+                console.log(`Opening ${loginUrl}. Waiting until it is approved, with no time limit.`);
             },
         });
         if (result.code === 0) break;
@@ -116,8 +139,8 @@ async function loginThroughBrowser() {
 
 async function approveInBrowser(config: { authUrl: string; doneUrl: string; token: string; userAgent: string }): Promise<string | undefined> {
     let { authUrl, doneUrl, token, userAgent } = config;
-    openInBrowser(authUrl);
-    console.log(`Opened ${authUrl}. Approve the publish there with the security key (LastPass has to be enabled for npmjs.com before the passkey shows up). Waiting until it is approved, with no time limit.`);
+    await openInBrowser(authUrl);
+    console.log(`Opening ${authUrl}. Approve the publish there with the security key (LastPass has to be enabled for npmjs.com before the passkey shows up). Waiting until it is approved, with no time limit.`);
     while (true) {
         let done: RegistryResponse;
         try {
