@@ -8,6 +8,8 @@ import { deriveRevokeKey, REVOKE_KEY_LABEL, revokeRepoURL } from "./revokeSource
 import { legacySourceKeyPath } from "./sources";
 import { revokedKeysInRepo } from "./unrevoke";
 import { resolveKeysRepo } from "./keysRepo";
+import { removeRepoSecret, saveRepoSecret } from "./localKeysRepo";
+import { restoreWebhook } from "../notifications/localWebhook";
 import { expandHome } from "../helpers/paths";
 import { spawnPromise } from "../helpers/spawn";
 import { describeHost, readRemoteFile, remoteCommandExists, runOverSSH, SUDO_PREAMBLE, THIS_MACHINE, writeRemoteFile } from "../helpers/remoteSSH";
@@ -27,10 +29,12 @@ const VERBS = ["add", "remove", "list", "update"];
 // The host is optional, and without one everything happens on this machine. The repo url is
 // optional too, and defaults to the repo the command is run from.
 const USAGE = `Usage:
-  yarn securessh [host] add <repo-private-key> [repo-url]
+  yarn securessh [host] add [repo-private-key] [repo-url]
   yarn securessh [host] remove [repo-url]
   yarn securessh [host] list
   yarn securessh [host] update
+
+With no private key it uses the one saved from an earlier add.
 
 With no host it acts on this machine, and still installs from github rather than from wherever
 this was run.`;
@@ -395,6 +399,9 @@ $SUDO journalctl -u ${SERVICE_NAME} -n 40 --no-pager || true`,
 }
 
 async function requireRemoteWebhook(host: string) {
+    if (host === THIS_MACHINE) {
+        await restoreWebhook();
+    }
     let contents = await readRemoteFile({ host, filePath: DEFAULT_WEBHOOK_FILE_PATH });
     if (!contents) {
         throw new Error(
@@ -451,6 +458,9 @@ async function addSource(config: { host: string; keyPath: string; repoURL: strin
         fileMode: "644",
         directoryMode: "700",
     });
+    if (host === THIS_MACHINE) {
+        await saveRepoSecret({ name: sourceName(repoURL), contents: await fs.readFile(keyPath, "utf8") });
+    }
 
     // The merged result is what root ends up with, so our own key has to be somewhere in it. On
     // this machine there is no ssh session to preserve, so there is nothing to check.
@@ -540,6 +550,9 @@ async function removeSource(config: { host: string; repoURL: string }) {
 $SUDO rm -f "${sourceKeyPath(repoURL)}" "${sourceKeyPath(repoURL)}.pub" "${legacySourceKeyPath(repoURL)}"
 $SUDO rm -rf "${sourceRepoPath(repoURL)}"`,
     });
+    if (host === THIS_MACHINE) {
+        await removeRepoSecret(sourceName(repoURL));
+    }
     await installDaemon({ host, hostLabel: remoteConfig.hostLabel, repoSources });
     console.log(`${repoURL} removed from ${describeHost(host)}. ${repoSources.length} source(s) left.`);
 }
@@ -625,8 +638,8 @@ function parseArgs(argv: string[]) {
     if (verb === "update" && positional.length) {
         throw new Error(`Expected nothing after update, was ${positional.length} argument(s)\n${USAGE}`);
     }
-    if (verb === "add" && (!positional.length || positional.length > 2)) {
-        throw new Error(`Expected a private key and optionally a repo url, was ${positional.length} argument(s)\n${USAGE}`);
+    if (verb === "add" && positional.length > 2) {
+        throw new Error(`Expected at most a private key and a repo url, was ${positional.length} argument(s)\n${USAGE}`);
     }
     if (verb === "remove" && positional.length > 1) {
         throw new Error(`Expected at most a repo url to remove, was ${positional.length} argument(s)\n${USAGE}`);
@@ -666,7 +679,12 @@ async function main() {
         return;
     }
     if (verb === "add") {
-        await addSource({ host, keyPath: expandHome(rest[0]), repoURL: await resolveRepoURL(rest[1]) });
+        let repoURL = await resolveRepoURL(rest[1]);
+        let keyPath = rest[0] && expandHome(rest[0]) || await findSourceKey(repoURL);
+        if (!keyPath) {
+            throw new Error(`Expected a private key for ${repoURL}, none was given and none is saved.\n${USAGE}`);
+        }
+        await addSource({ host, keyPath, repoURL });
         return;
     }
     await removeSource({ host, repoURL: await resolveRepoURL(rest[0]) });

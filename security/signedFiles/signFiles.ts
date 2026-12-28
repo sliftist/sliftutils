@@ -7,12 +7,14 @@ import { spawnPromise } from "../helpers/spawn";
 import { buildManifest, formatManifest, MANIFEST_NAME, normalizeContent, SIGNATURE_NAME, SIGN_NAMESPACE } from "./manifest";
 import { verifySSHSIG } from "./sshsig";
 import { revokedKeysInRepo } from "../authorizedKeys/unrevoke";
+import { restoreRepoSecret, saveRepoSecret } from "../authorizedKeys/localKeysRepo";
 import { findKeyProblems, normalizeKeys } from "../authorizedKeys/authorizedKeys";
 
 // A hardware backed key is the entire point. A key sitting on disk is compromised the moment the
 // machine is, and then the signature proves nothing, so this is what we make when asked to make one.
 export const DEFAULT_KEY_TYPE = "ed25519-sk";
 export const DEFAULT_KEY_PATH = "~/.ssh/signfiles_ed25519_sk";
+const SIGNING_SECRET_NAME = "signfiles_ed25519_sk";
 const MAX_ERROR_BODY_LENGTH = 500;
 
 /** runPromise takes a command line rather than an argument list, so anything holding a path has to
@@ -30,16 +32,28 @@ async function pathExists(filePath: string) {
     }
 }
 
+/** These files only work together with the security key itself. Losing them still means signing as somebody new, which every machine holds back for a day, so they are kept in the keys repo too. The public half goes first, so a saved key always has it. */
+async function saveDefaultKey(keyPath: string) {
+    await saveRepoSecret({ name: `${SIGNING_SECRET_NAME}.pub`, contents: await fs.readFile(`${keyPath}.pub`, "utf8") });
+    await saveRepoSecret({ name: SIGNING_SECRET_NAME, contents: await fs.readFile(keyPath, "utf8") });
+}
+
 /** Creating this needs the security key plugged in, and a touch. */
 async function ensureDefaultKey() {
     let keyPath = expandHome(DEFAULT_KEY_PATH);
     if (await pathExists(keyPath)) {
+        await saveDefaultKey(keyPath);
+        return keyPath;
+    }
+    if (await restoreRepoSecret({ name: SIGNING_SECRET_NAME, filePath: keyPath })) {
+        await restoreRepoSecret({ name: `${SIGNING_SECRET_NAME}.pub`, filePath: `${keyPath}.pub` });
         return keyPath;
     }
     console.log(`No signing key at ${keyPath}, creating an ${DEFAULT_KEY_TYPE} one.`);
     console.log(`Plug your security key in - you will be asked to touch it.`);
     await fs.mkdir(path.dirname(keyPath), { recursive: true, mode: 0o700 });
     await runPromise(`ssh-keygen -t ${DEFAULT_KEY_TYPE} -f ${quote(keyPath)} -N "" -C signfiles`);
+    await saveDefaultKey(keyPath);
     return keyPath;
 }
 

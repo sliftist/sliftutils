@@ -10,7 +10,8 @@ import { identityFrozenBy, isPairRevoked, isPairUnrevoked, noteRevocation, readS
 import { revokeRepoPath, revokeRepoURL } from "../authorizedKeys/revokeSource";
 import { sourceRepoPath } from "../authorizedKeys/sources";
 import { notify } from "../authorizedKeys/daemon/notify";
-import { areDiscordNotificationsConfigured, configureDiscordNotifications, DEFAULT_WEBHOOK_FILE_PATH } from "../notifications/discord";
+import { areDiscordNotificationsConfigured, configureDiscordNotifications } from "../notifications/discord";
+import { findWebhookFile } from "../notifications/localWebhook";
 import { DEV_getIdentityFilePath, generateCA, getMachineId, getOwnMachineId, IdentityStorageType } from "../../misc/https/certs";
 import { describeHost, runOverSSH, writeRemoteFile } from "../helpers/remoteSSH";
 import { lazy } from "socket-function/src/caching";
@@ -81,12 +82,15 @@ export async function getMachines(repoPath?: string): Promise<MachineState[]> {
     return [...(await readMachines(repoPath || (await keysRepo()).repoPath)).values()];
 }
 
+// The checkout we pull ourselves, once it has been pulled. The repo we found may be one a person has checked out, which nothing here updates, so reading only that would never see a machine being added or removed.
+let syncedRepoPath = "";
+
 /** The machines the signed files vouch for. Only the machine files covered by the signature are
     read - an unsigned machines/*.json is not evidence of anything, so readSignedRepo has already
     left it out. */
 async function readTrustedMachines() {
     let { repoPath, sourceURL } = await keysRepo();
-    let { files } = await readSignedRepo({ repoPath, sourceURL });
+    let { files } = await readSignedRepo({ repoPath: syncedRepoPath || repoPath, sourceURL });
     let machines: MachineState[] = [];
     for (let [filePath, contents] of files) {
         let name = filePath.startsWith(`${MACHINES_DIR}/`) && filePath.slice(MACHINES_DIR.length + 1) || "";
@@ -255,7 +259,9 @@ function startRevocationSync(sourceURL: string) {
     revokeSyncInFlight = (async () => {
         let start = Date.now();
         let succeeded = true;
-        await syncRepo(sourceURL).catch(e => {
+        await syncRepo(sourceURL).then(() => {
+            syncedRepoPath = sourceRepoPath(sourceURL);
+        }).catch(e => {
             succeeded = false;
             console.log(`[pid ${process.pid}] Could not sync ${sourceURL}, using the checkout already here. ${(e as Error).stack ?? e}`);
         });
@@ -319,8 +325,9 @@ async function notifyBestEffort(headline: string, body: string) {
         if (!areDiscordNotificationsConfigured()) {
             // Read first: configureDiscordNotifications exits the process when the file is missing,
             // which is right for the daemon at startup and wrong for a library call.
-            await fs.readFile(DEFAULT_WEBHOOK_FILE_PATH, "utf8");
-            await configureDiscordNotifications({ filePath: DEFAULT_WEBHOOK_FILE_PATH });
+            let filePath = await findWebhookFile();
+            await fs.readFile(filePath, "utf8");
+            await configureDiscordNotifications({ filePath });
         }
         await notify(headline, body);
     } catch (e) {

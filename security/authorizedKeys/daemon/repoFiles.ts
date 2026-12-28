@@ -1,7 +1,7 @@
 import fs from "fs/promises";
 import path from "path";
 import { deriveRevokeKey, findRevokeKey, REVOKE_KEY_LABEL, revokeKeyPath, revokeRepoPath, revokeRepoURL } from "../revokeSource";
-import { describeMissingSourceKey, findSourceKey, sourceKeyPath, sourceRepoPath } from "../sources";
+import { findSourceKey, sourceKeyPath, sourceRepoPath } from "../sources";
 import { cloneRepo, repoIsUsable, runGit, setGitRef } from "./git";
 
 /** Reading a repo, made to look like reading a directory. A caller asks for a file and gets its
@@ -42,10 +42,8 @@ export async function ensureRevokeKey(sourceURL: string) {
     }
     let sourceKey = await findSourceKey(sourceURL);
     if (!sourceKey) {
-        throw new Error(
-            `Expected the private key for ${sourceURL} to be one of these files, and it is neither:`
-            + ` ${await describeMissingSourceKey(sourceURL)}`
-        );
+        // A person's machine, where there is no deploy key but git has access of its own. ssh skips a key file that is not there and uses the user's keys, the same as for the source repo.
+        return revokeKeyPath(sourceURL);
     }
     let sourceKeyContents = await fs.readFile(sourceKey, "utf8").catch(e => {
         throw new Error(`Expected to read the private key for ${sourceURL} from ${sourceKey}, ${e}`);

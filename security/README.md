@@ -14,12 +14,20 @@ missing, then watches the file and warns the old webhook if it is ever swapped.
 
 `replace` is required to overwrite a host's existing webhook with a different one.
 
+## Moving to another machine
+
+What you give a machine you sit at (the webhook, the source's deploy key, the signing key's files) is also saved in your own checkout of the keys repo, in `.portsecure/`, which git ignores. The checkout is found by itself when it is named `authorized_keys` and is beside the repo you are in. The copies in `/etc/portsecure`, `~/authorized_keys` and `~/.ssh` are restored from it when they are missing, so on a new machine or operating system with the same repos folder this is enough:
+
+    yarn securessh add
+
+Hosts reached over ssh only have their own copies.
+
 ## authorizedKeys
 
 Keeps root's `authorized_keys` equal to the merged contents of one or more git repos, and turns
 off every other way in.
 
-    yarn securessh <host> add <repo-private-key> [repo-url]
+    yarn securessh <host> add [repo-private-key] [repo-url]
     yarn securessh <host> remove [repo-url]
     yarn securessh <host> list
     yarn securessh <host> update

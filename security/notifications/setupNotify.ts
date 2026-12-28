@@ -1,4 +1,5 @@
 import { parseWebhookFile } from "./discord";
+import { restoreWebhook, saveWebhook } from "./localWebhook";
 import { ensureRemoteWebhook, REPLACE_KEYWORD } from "./remoteWebhook";
 import { describeHost, THIS_MACHINE } from "../helpers/remoteSSH";
 
@@ -26,7 +27,13 @@ function parseArgs(argv: string[]) {
 
 async function main() {
     let { host, webhookURL, replace } = parseArgs(process.argv.slice(2));
+    if (host === THIS_MACHINE) {
+        await restoreWebhook();
+    }
     let { outcome, filePath } = await ensureRemoteWebhook({ host, webhookURL, replace });
+    if (host === THIS_MACHINE) {
+        await saveWebhook(webhookURL);
+    }
     if (outcome === "unchanged") {
         console.log(`${describeHost(host)} already has this exact webhook in ${filePath}, nothing to do.`);
         return;

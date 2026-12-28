@@ -1,6 +1,7 @@
 import fs from "fs/promises";
 import os from "os";
 import path from "path";
+import { restoreRepoSecret } from "./localKeysRepo";
 
 // PORTED CODE: nothing here is duplicated any more, the daemon imports it directly. Kept in one
 // place because the daemon and the deploy have to agree on where a source's key and checkout live.
@@ -67,7 +68,11 @@ export async function describeMissingKey(config: { current: string; legacy: stri
 }
 
 export async function findSourceKey(repoURL: string) {
-    return await findKey({ current: sourceKeyPath(repoURL), legacy: legacySourceKeyPath(repoURL) });
+    let keyPath = await findKey({ current: sourceKeyPath(repoURL), legacy: legacySourceKeyPath(repoURL) });
+    if (keyPath) return keyPath;
+    // Copied out rather than used where it is saved, since ssh refuses a key whose file others can read and not every file system can say otherwise.
+    let restored = await restoreRepoSecret({ name: sourceName(repoURL), filePath: sourceKeyPath(repoURL) });
+    return restored && sourceKeyPath(repoURL) || "";
 }
 
 export async function describeMissingSourceKey(repoURL: string) {

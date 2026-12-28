@@ -1,6 +1,7 @@
 import fs from "fs/promises";
 import os from "os";
 import { DEFAULT_WEBHOOK_FILE_PATH, parseWebhookFile, sendToWebhookURL } from "./discord";
+import { findWebhookFile } from "./localWebhook";
 import { readRemoteFile } from "../helpers/remoteSSH";
 
 const USAGE = `Usage: yarn testnotify [host]
@@ -17,6 +18,7 @@ async function main() {
     let host = argv[0];
 
     let contents: string | undefined;
+    let filePath = host && DEFAULT_WEBHOOK_FILE_PATH || await findWebhookFile();
     if (host) {
         contents = await readRemoteFile({ host, filePath: DEFAULT_WEBHOOK_FILE_PATH });
         if (!contents) {
@@ -27,7 +29,7 @@ async function main() {
         }
     } else {
         try {
-            contents = await fs.readFile(DEFAULT_WEBHOOK_FILE_PATH, "utf8");
+            contents = await fs.readFile(filePath, "utf8");
         } catch (e) {
             throw new Error(
                 `Expected a webhook at ${DEFAULT_WEBHOOK_FILE_PATH} on this machine, ${e}\n`
@@ -37,7 +39,7 @@ async function main() {
     }
 
     let source = host || os.hostname();
-    let webhookURL = parseWebhookFile({ contents, sourceName: `${source}:${DEFAULT_WEBHOOK_FILE_PATH}` });
+    let webhookURL = parseWebhookFile({ contents, sourceName: `${source}:${filePath}` });
     // Said plainly, so nobody reading the channel later has to work out whether it was real.
     await sendToWebhookURL({
         webhookURL,
