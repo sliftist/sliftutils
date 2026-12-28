@@ -1,6 +1,6 @@
 {
     "name": "sliftutils",
-    "version": "1.9.32",
+    "version": "1.9.33",
     "main": "index.js",
     "license": "MIT",
     "scripts": {
